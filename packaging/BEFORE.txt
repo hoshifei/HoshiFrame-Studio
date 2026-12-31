@@ -1,0 +1,7 @@
+HoshiFrame Studio 0.2.0 is an early public alpha.
+
+Keep copies of important projects. It was tested on one Windows 11 computer, mostly by automatic tests. A complete movie review has not been edited with it by a person yet.
+
+This installer is not signed, so Windows may show a warning.
+
+Your projects, recordings and settings are never changed by installing, updating or removing the program.

@@ -1,0 +1,2 @@
+# Grade API 1
+Save a UTF-8 JSON object as a .hoshiplugin file. See Silver.hoshiplugin. Set api to 1 and grade to an object with one or more of brightness, contrast and saturation. Values are integers from 0 through 200 with 100 neutral. Select a clip and choose Color → Load grade plugin. Values are applied as one reversible transaction. No executable code or plugin permissions. Loading copies values into the project. Persistent installation is pending.

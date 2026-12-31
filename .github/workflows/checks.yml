@@ -1,0 +1,35 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      HOSHI_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - run: python -m tools.privacy
+      - run: python -m tools.docs --check
+      - run: python -m compileall -q agent.py cli.py studio.py engine bridge
+      # Tests that need no graphics card, sound card or microphone.
+      - run: python -m tests.projects
+      - run: python -m tests.timing
+      - run: python -m tests.dsp
+      - run: python -m tests.volume numbers
+      - run: python -m tests.strip peaks
+      - run: python cli.py --version

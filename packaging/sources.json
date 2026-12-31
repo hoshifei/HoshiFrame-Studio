@@ -1,0 +1,106 @@
+[
+ {
+  "name": "ffmpeg",
+  "license": "LGPL-2.1-or-later",
+  "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+  "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+  "file": "ffmpeg-9.1.tar.xz",
+  "bytes": 12557532
+ },
+ {
+  "name": "opus",
+  "license": "BSD-3-Clause",
+  "url": "https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz",
+  "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+  "file": "opus-1.6.1.tar.gz",
+  "bytes": 10472813
+ },
+ {
+  "name": "dav1d",
+  "license": "BSD-2-Clause",
+  "url": "https://code.videolan.org/videolan/dav1d/-/archive/1.6.0/dav1d-1.6.0.tar.bz2",
+  "sha256": "5df52713ac44bb3465aa423ff6000974a783ff09d6b0bff4099488ea30bdc061",
+  "file": "dav1d-1.6.0.tar.bz2",
+  "bytes": 1253597
+ },
+ {
+  "name": "libsvtav1",
+  "license": "BSD-3-Clause-Clear",
+  "url": "https://github.com/AOMediaCodec/SVT-AV1/archive/refs/tags/v4.3.1.tar.gz",
+  "file": "SVT-AV1-4.3.1.tar.gz",
+  "bytes": 11287168,
+  "sha256": "ad94f481cb74821af183f37f4533fc52324b76ffbd98ec7723e282bab0cf9fc4"
+ },
+ {
+  "name": "vpx",
+  "license": "BSD-3-Clause",
+  "url": "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz",
+  "sha256": "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
+  "file": "vpx-1.17.0.tar.gz",
+  "bytes": 5670546
+ },
+ {
+  "name": "zlib",
+  "license": "Zlib",
+  "url": "https://github.com/madler/zlib/archive/refs/tags/v1.4.tar.gz",
+  "file": "zlib-1.4.tar.gz",
+  "sha256": "4331355048e286908260fdbeaa0b8cf75ceaf2907c75855a093a6487c7032aaa",
+  "bytes": 1569065
+ },
+ {
+  "name": "nv-codec-headers",
+  "license": "MIT",
+  "url": "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.0.19.0.tar.gz",
+  "file": "nv-codec-headers-n13.0.19.0.tar.gz",
+  "bytes": 83385,
+  "sha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116"
+ },
+ {
+  "name": "amf-headers",
+  "license": "MIT",
+  "url": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz",
+  "sha256": "0f521ad98041f8001147cded4a660127f18b1c27a801a5cd691bda1fa48381be",
+  "file": "AMF-headers-v1.5.3.tar.gz",
+  "bytes": 88584
+ },
+ {
+  "name": "PyAV",
+  "license": "BSD-3-Clause",
+  "url": "https://github.com/PyAV-Org/PyAV/archive/refs/tags/v19.1.0.tar.gz",
+  "file": "PyAV-19.1.0.tar.gz",
+  "sha256": "3b49e08e73f85017131129a3919d7b8c0d4861ad272c58fb027b17d14dffdecb",
+  "bytes": 317907
+ },
+ {
+  "name": "qtbase",
+  "license": "LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only",
+  "url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz",
+  "file": "qtbase-everywhere-src-6.12.1.tar.xz",
+  "sha256": "cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53",
+  "bytes": 51507200
+ },
+ {
+  "name": "qtsvg",
+  "license": "LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only",
+  "url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtsvg-everywhere-src-6.12.1.tar.xz",
+  "file": "qtsvg-everywhere-src-6.12.1.tar.xz",
+  "sha256": "6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1",
+  "bytes": 2342960
+ },
+ {
+  "name": "qtmultimedia",
+  "license": "LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only",
+  "url": "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtmultimedia-everywhere-src-6.12.1.tar.xz",
+  "file": "qtmultimedia-everywhere-src-6.12.1.tar.xz",
+  "sha256": "5a125bc2bede8c6512296e0f3204a9922741fd144fcae7d4a66b3c007bb125e3",
+  "bytes": 10652900
+ },
+ {
+  "name": "pyside-setup",
+  "license": "LGPL-3.0-only or GPL-2.0-only or GPL-3.0-only",
+  "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz",
+  "file": "pyside-setup-everywhere-src-6.12.1.tar.xz",
+  "sha256": "0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300",
+  "bytes": 18260624
+ }
+]

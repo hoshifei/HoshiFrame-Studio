@@ -1,0 +1,4 @@
+# Color • Phase C
+Use Color → + Node on a selected video clip. Apply corrections in stack order. Lift, gamma, gain and offset wheels adjust channel bias. Use the scroll area for exposure, temperature, tint, contrast, saturation, highlights, shadows and constrained RGB S-curve strength. Before bypasses all serial grades in the program preview. It does not disable unrelated clip effects. The four scopes measure a downsampled preview. Cube support accepts normalized 3D tables of size 2–33. Save LUT re-exports the selected imported table, not a baked composite grade.
+
+The pipeline works in 8-bit display-referred RGB. No HDR accuracy, log transforms or calibrated output claims. Next bring in a verified OpenColorIO configuration, precision tests, transfer metadata, a reference still gallery, HSL qualification and curves with control points. Evaluate parallel and layer nodes only after serial graph migration and cycle tests.

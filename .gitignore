@@ -1,0 +1,42 @@
+# Environments and builds
+.venv/
+.ai/
+__pycache__/
+*.pyc
+build/
+dist/
+# Personal work and media. Only media/ holds files made for this repository
+*.hoshiproject*
+*.hoshisession
+*.hoshiasset
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.flac
+!media/*.mp4
+Recordings/
+# Secrets, private settings and logs
+.env*
+!.env.example
+*.key
+*.pem
+*.session
+*.log
+.mcp.json
+.codex/
+.claude/
+.vscode/
+# Models
+*.safetensors
+*.onnx
+*.pth
+*.pt
+*.gguf
+*.bin
+# Windows
+*.lnk
+Thumbs.db
+desktop.ini

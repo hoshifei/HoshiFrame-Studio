@@ -1,0 +1,275 @@
+--- a/libavcodec/mf_utils.c
++++ b/libavcodec/mf_utils.c
+@@ -23,6 +23,7 @@
+ #endif
+ 
+ #include "mf_utils.h"
++#include <dxgi1_6.h>
+ #include "libavutil/pixdesc.h"
+ 
+ HRESULT ff_MFGetAttributeSize(IMFAttributes *pattr, REFGUID guid,
+@@ -522,19 +523,19 @@
+ {
+     HRESULT hr;
+ 
+-    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+-    if (hr == RPC_E_CHANGED_MODE) {
+-        av_log(log, AV_LOG_ERROR, "COM must not be in STA mode\n");
+-        return AVERROR(EINVAL);
+-    } else if (FAILED(hr)) {
+-        av_log(log, AV_LOG_ERROR, "could not initialize COM\n");
+-        return AVERROR(ENOSYS);
++    static CO_MTA_USAGE_COOKIE once;
++
++    if (!once) {
++        hr = CoIncrementMTAUsage(&once);
++        if (FAILED(hr)) {
++            av_log(log, AV_LOG_ERROR, "could not initialize COM\n");
++            return AVERROR(ENOSYS);
++        }
+     }
+ 
+     hr = f->MFStartup(MF_VERSION, MFSTARTUP_FULL);
+     if (FAILED(hr)) {
+         av_log(log, AV_LOG_ERROR, "could not initialize MediaFoundation\n");
+-        CoUninitialize();
+         return AVERROR(ENOSYS);
+     }
+ 
+@@ -544,11 +545,61 @@
+ static void uninit_com_mf(MFFunctions *f)
+ {
+     f->MFShutdown();
+-    CoUninitialize();
+ }
+ 
+ // Find and create a IMFTransform with the given input/output types. When done,
+ // you should use ff_free_mf() to destroy it, which will also uninit COM.
++/* A computer can have several graphics cards with an encoder each, and the
++ * usual list does not say which one can work in this process. */
++static HRESULT enum_on_gpu(MFFunctions *f, GUID category, UINT32 flags,
++                           MFT_REGISTER_TYPE_INFO *in_type,
++                           MFT_REGISTER_TYPE_INFO *out_type, int gpu,
++                           IMFActivate ***activate, UINT32 *count)
++{
++    static const GUID adapter_luid = { 0x1d39518c, 0xe220, 0x4da8, { 0xa0, 0x7f, 0xba, 0x17, 0x25, 0x52, 0xd6, 0xb1 } };
++    HRESULT (WINAPI *create)(REFIID, void **);
++    HRESULT (WINAPI *enum2)(GUID, UINT32, const MFT_REGISTER_TYPE_INFO *, const MFT_REGISTER_TYPE_INFO *,
++                            IMFAttributes *, IMFActivate ***, UINT32 *);
++    HRESULT (WINAPI *attributes)(IMFAttributes **, UINT32);
++    HMODULE mf = GetModuleHandleW(L"mfplat.dll"), dxgi = LoadLibraryExW(L"dxgi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    IDXGIFactory6 *factory = NULL;
++    IDXGIAdapter1 *adapter = NULL;
++    IMFAttributes *attrs = NULL;
++    DXGI_ADAPTER_DESC1 desc;
++    HRESULT hr = E_NOTIMPL;
++
++    *count = 0;
++    if (!mf || !dxgi)
++        return hr;
++    create     = (void *)GetProcAddress(dxgi, "CreateDXGIFactory1");
++    enum2      = (void *)GetProcAddress(mf, "MFTEnum2");
++    attributes = (void *)GetProcAddress(mf, "MFCreateAttributes");
++    if (!create || !enum2 || !attributes)
++        goto done;
++    hr = create(&IID_IDXGIFactory6, (void **)&factory);
++    if (FAILED(hr))
++        goto done;
++    hr = IDXGIFactory6_EnumAdapterByGpuPreference(factory, gpu, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &IID_IDXGIAdapter1, (void **)&adapter);
++    if (FAILED(hr))
++        goto done;
++    hr = IDXGIAdapter1_GetDesc1(adapter, &desc);
++    if (SUCCEEDED(hr))
++        hr = attributes(&attrs, 1);
++    if (SUCCEEDED(hr))
++        hr = IMFAttributes_SetBlob(attrs, &adapter_luid, (const UINT8 *)&desc.AdapterLuid, sizeof(desc.AdapterLuid));
++    if (SUCCEEDED(hr))
++        hr = enum2(category, flags, in_type, out_type, attrs, activate, count);
++done:
++    if (attrs)
++        IMFAttributes_Release(attrs);
++    if (adapter)
++        IDXGIAdapter1_Release(adapter);
++    if (factory)
++        IDXGIFactory6_Release(factory);
++    FreeLibrary(dxgi);
++    return hr;
++}
++
+ int ff_instantiate_mf(void *log,
+                       MFFunctions *f,
+                       GUID category,
+@@ -557,6 +608,18 @@
+                       int use_hw,
+                       IMFTransform **res)
+ {
++    return ff_instantiate_mf_gpu(log, f, category, in_type, out_type, use_hw, -1, res);
++}
++
++int ff_instantiate_mf_gpu(void *log,
++                          MFFunctions *f,
++                          GUID category,
++                          MFT_REGISTER_TYPE_INFO *in_type,
++                          MFT_REGISTER_TYPE_INFO *out_type,
++                          int use_hw,
++                          int gpu,
++                          IMFTransform **res)
++{
+     HRESULT hr;
+     int n;
+     int ret;
+@@ -577,8 +640,11 @@
+         flags |= MFT_ENUM_FLAG_SYNCMFT;
+     }
+ 
+-    hr = f->MFTEnumEx(category, flags, in_type, out_type, &activate,
+-                      &num_activate);
++    if (use_hw && gpu >= 0)
++        hr = enum_on_gpu(f, category, flags, in_type, out_type, gpu, &activate, &num_activate);
++    else
++        hr = f->MFTEnumEx(category, flags, in_type, out_type, &activate,
++                          &num_activate);
+     if (FAILED(hr))
+         goto error_uninit_mf;
+ 
+--- a/libavcodec/mf_utils.h
++++ b/libavcodec/mf_utils.h
+@@ -189,6 +189,11 @@
+                       MFT_REGISTER_TYPE_INFO *in_type,
+                       MFT_REGISTER_TYPE_INFO *out_type,
+                       int use_hw, IMFTransform **res);
++/* The same for the graphics card with this number. The fastest card is 0. */
++int ff_instantiate_mf_gpu(void *log, MFFunctions *f, GUID category,
++                          MFT_REGISTER_TYPE_INFO *in_type,
++                          MFT_REGISTER_TYPE_INFO *out_type,
++                          int use_hw, int gpu, IMFTransform **res);
+ void ff_free_mf(MFFunctions *f, IMFTransform **mft);
+ 
+ #endif
+--- a/libavcodec/mfenc.c
++++ b/libavcodec/mfenc.c
+@@ -67,6 +67,7 @@
+     int opt_enc_quality;
+     int opt_enc_scenario;
+     int opt_enc_hw;
++    int opt_enc_gpu;
+ } MFContext;
+ 
+ static int mf_choose_output_type(AVCodecContext *avctx);
+@@ -1243,7 +1244,7 @@
+ }
+ 
+ static int mf_create(void *log, MFFunctions *f, IMFTransform **mft,
+-                     const AVCodec *codec, int use_hw)
++                     const AVCodec *codec, int use_hw, int gpu)
+ {
+     int is_audio = codec->type == AVMEDIA_TYPE_AUDIO;
+     const CLSID *subtype = ff_codec_to_mf_subtype(codec->id);
+@@ -1266,7 +1267,7 @@
+         category = MFT_CATEGORY_VIDEO_ENCODER;
+     }
+ 
+-    if ((ret = ff_instantiate_mf(log, f, category, NULL, &reg, use_hw, mft)) < 0)
++    if ((ret = ff_instantiate_mf_gpu(log, f, category, NULL, &reg, use_hw, gpu, mft)) < 0)
+         return ret;
+ 
+     return 0;
+@@ -1296,7 +1297,7 @@
+ 
+     c->main_subtype = *subtype;
+ 
+-    if ((ret = mf_create(avctx, &c->functions, &c->mft, avctx->codec, use_hw)) < 0)
++    if ((ret = mf_create(avctx, &c->functions, &c->mft, avctx->codec, use_hw, c->opt_enc_gpu)) < 0)
+         return ret;
+ 
+     if ((ret = mf_unlock_async(avctx)) < 0)
+@@ -1509,6 +1510,7 @@
+ 
+     {"quality",       "Quality", OFFSET(opt_enc_quality), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 100, VE},
+     {"hw_encoding",   "Force hardware encoding", OFFSET(opt_enc_hw), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, VE},
++    {"gpu",           "Graphics card for hardware encoding, 0 is the fastest", OFFSET(opt_enc_gpu), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 15, VE},
+     {NULL}
+ };
+ 
+--- a/libavcodec/h264_parser.c
++++ b/libavcodec/h264_parser.c
+@@ -40,7 +40,6 @@
+ #include "get_bits.h"
+ #include "golomb.h"
+ #include "h264.h"
+-#include "h264dsp.h"
+ #include "h264_parse.h"
+ #include "h264_sei.h"
+ #include "h264_ps.h"
+@@ -55,7 +54,6 @@
+ typedef struct H264ParseContext {
+     ParseContext pc;
+     H264ParamSets ps;
+-    H264DSPContext h264dsp;
+     H264POCContext poc;
+     H264SEIContext sei;
+     int is_avc;
+@@ -111,7 +109,7 @@
+         }
+ 
+         if (state == 7) {
+-            i += p->h264dsp.startcode_find_candidate(buf + i, next_avc - i);
++            i += ff_startcode_find_candidate_c(buf + i, next_avc - i);
+             if (i < next_avc)
+                 state = 2;
+         } else if (state <= 2) {
+@@ -692,7 +690,6 @@
+ 
+     p->reference_dts = AV_NOPTS_VALUE;
+     p->last_frame_num = INT_MAX;
+-    ff_h264dsp_init(&p->h264dsp, 8, 1);
+     return 0;
+ }
+ 
+--- a/libavcodec/allcodecs.c
++++ b/libavcodec/allcodecs.c
+@@ -849,6 +849,9 @@
+ /* external libraries, that shouldn't be used by default if one of the
+  * above is available */
+ extern const FFCodec ff_aac_mediacodec_decoder;
++extern const FFCodec ff_aac_mf_decoder;
++extern const FFCodec ff_h264_mf_decoder;
++extern const FFCodec ff_hevc_mf_decoder;
+ extern const FFCodec ff_aac_mf_encoder;
+ extern const FFCodec ff_ac3_mf_encoder;
+ extern const FFCodec ff_amrnb_mediacodec_decoder;
+--- a/libavcodec/Makefile
++++ b/libavcodec/Makefile
+@@ -211,6 +211,9 @@
+                                           mpeg4audio_sample_rates.o
+ OBJS-$(CONFIG_AAC_MEDIACODEC_DECODER)  += mediacodecdec.o
+ OBJS-$(CONFIG_AAC_MF_ENCODER)          += mfenc.o mf_utils.o
++OBJS-$(CONFIG_AAC_MF_DECODER) += mfdec.o mf_utils.o
++OBJS-$(CONFIG_H264_MF_DECODER) += mfdec.o mf_utils.o
++OBJS-$(CONFIG_HEVC_MF_DECODER) += mfdec.o mf_utils.o
+ OBJS-$(CONFIG_AASC_DECODER)            += aasc.o msrledec.o
+ OBJS-$(CONFIG_AC3_DECODER)             += ac3dec_float.o ac3dec_data.o ac3.o \
+                                           kbdwin.o ac3tab.o ac3_channel_layout_tab.o
+--- a/configure
++++ b/configure
+@@ -3574,6 +3574,11 @@
+ aac_mediacodec_decoder_deps="mediacodec"
+ aac_mediacodec_decoder_select="aac_adtstoasc_bsf aac_parser"
+ aac_mf_encoder_deps="mediafoundation"
++aac_mf_decoder_deps="mediafoundation"
++h264_mf_decoder_deps="mediafoundation"
++h264_mf_decoder_select="h264_mp4toannexb_bsf"
++hevc_mf_decoder_deps="mediafoundation"
++hevc_mf_decoder_select="hevc_mp4toannexb_bsf"
+ ac3_mf_encoder_deps="mediafoundation"
+ amrnb_mediacodec_decoder_deps="mediacodec"
+ amrnb_mediacodec_decoder_select="amr_parser"
+@@ -3711,7 +3716,7 @@
+ evc_parser_select="evcparse"
+ ffv1_parser_select="rangecoder"
+ ftr_parser_select="adts_header mpeg4audio"
+-h264_parser_select="golomb h264dsp h264parse h264_sei"
++h264_parser_select="golomb h264parse h264_sei startcode"
+ hevc_parser_select="hevcparse hevc_sei"
+ mpegaudio_parser_select="mpegaudioheader"
+ mpeg4video_parser_select="mpegvideodec"

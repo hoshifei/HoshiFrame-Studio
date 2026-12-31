@@ -1,0 +1,26 @@
+name: Something does not work
+description: Report a fault in HoshiFrame Studio
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please do not attach private footage, recordings, access keys or logs with personal folder names. Report security problems privately, see SECURITY.md."
+  - type: input
+    id: version
+    attributes: {label: Version, description: "Help → About, or `hoshiframe --version`", placeholder: 0.2.0}
+    validations: {required: true}
+  - type: dropdown
+    id: package
+    attributes: {label: Installed from, options: [Installer, Portable ZIP, Source]}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: What did you do, description: "Steps from a new project, if possible"}
+    validations: {required: true}
+  - type: textarea
+    id: result
+    attributes: {label: What happened, and what did you expect}
+    validations: {required: true}
+  - type: textarea
+    id: doctor
+    attributes: {label: Text of “Check this computer.cmd”, description: "Or `hoshiframe --doctor`. It names your graphics card and sound output.", render: text}

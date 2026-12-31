@@ -1,0 +1,6 @@
+# Motion and VFX • Phases D and E
+Layer keys interpolate linearly. The Motion graph plots normalized curves and supports click navigation. Keys are set in the inspector. Start with editable tangents, stepped keys, position paths and a validated parenting DAG. Add motion blur using temporal sampling and test transform order against delivery.
+
+Tools → Track canvas layer measures translation on the video composite underneath all overlays. Position the layer center on a textured feature. Up to 360 frames, local normalized correlation, stop below 0.72. Apply writes editable X/Y keys, with undo. A repeated pattern can produce a confident wrong match. Test occlusion, exits and repeated texture before adding scale, planar homographies, corner pinning, segmentation or camera solving. Clip masks currently have rectangular and elliptical shapes, inversion and feather.
+
+The Lab accepts at most 32 layer or tone operations and 16,384 JSON characters. There is no arbitrary executable language or native extension loader. New processors should be built in and exposed through the registry. Do not enable external shader or DSP programs until isolation, resource controls, consent and worker termination have tests.
