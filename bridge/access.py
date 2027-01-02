@@ -34,8 +34,15 @@ class Access:
         if everywhere:self.data['everywhere']=level;self.data['projects']={}
         else:self.data['everywhere']='';self.data['projects'][project]=level
         self.save()
-    def moved(self,old,new):
-        if old in self.data['projects']:self.data['projects'][new]=self.data['projects'].pop(old);self.save()
+    def moved(self,old,new,copy=False):
+        """A renamed project keeps its permission. After Save As the original keeps it too."""
+        held=self.data['projects'].get(old)
+        if not held:return
+        if not copy:del self.data['projects'][old]
+        self.data['projects'][new]=held;self.save()
+    def extend(self,source,new):
+        """A project that an agent made from or beside a remembered one is covered by the same choice."""
+        if self.data['projects'].get(source) and not self.data['projects'].get(new):self.data['projects'][new]=self.data['projects'][source];self.save()
     def forget(self):self.data['everywhere']='';self.data['projects']={};self.save()
     def allow(self,folder,keep=True):
         folder=str(Path(folder).resolve())

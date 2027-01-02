@@ -17,7 +17,7 @@ Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and a clean Git state.
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
-`dist` then holds the installer, the portable folder and ZIP, the source archive of the libraries and `SHA256SUMS.txt`. Nothing is uploaded.
+`dist` then holds the installer, the portable folder and ZIP, the source archive of the libraries and `SHA256SUMS.txt`. Nothing is uploaded. `python -m tests.upgrade <old portable folder> <old version> <new portable folder>` checks an update under a test name, without touching your own installation.
 
 - `tools/package.py` copies Python, the packages, only the used parts of Qt, and the files that Git tracks. `package.json` names the commit.
 - `tools/ffmpeg.py` replaces the FFmpeg of the PyAV wheel with the own build in `build/ffmpeg`. Make it first, see below.

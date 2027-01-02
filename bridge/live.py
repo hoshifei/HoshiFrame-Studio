@@ -8,7 +8,8 @@ from engine.log import LOG
 from .access import Access,level_of,LEVELS
 from .context import Cache
 from .creative import changes
-from .session import STUDIO,identity,presence,publish,revoke
+from .problems import Problem,describe
+from .session import STUDIO,identity,presence,publish,revoke,taken
 
 PIPE=r'\\.\pipe\HoshiFrame-'
 class Call:
@@ -29,12 +30,14 @@ class Call:
         if rid and not (isinstance(rid,tuple) and 'error' in out):self.live.replies[(self.client,rid)]=out
         while len(self.live.replies)>64:self.live.replies.popitem(last=False)
         self.live.open.pop((self.client,rid),None)
+        if self.client in self.live.bound:out=out|dict(aimed=self.live.bound[self.client])
         for q in self.qs:q.put(out)
     def ok(self,data):self.answer({'data':data} if self.valid else {'error':'Access revoked'})
     def fail(self,exc):
         if not isinstance(exc,ValueError):LOG.warning('MCP request failed: %r',exc)
         out={'error':str(exc)[:600]}
-        if getattr(exc,'detail',None):out['detail']=exc.detail
+        detail=describe(exc)
+        if detail:out['detail']=detail
         self.answer(out)
     def writes(self):
         if self.live.mode!='Edit':raise ValueError('Read-only session. This needs Edit permission. The user can allow it in Assistant Settings. The connection stays open, so just try again then.')
@@ -52,26 +55,41 @@ class Call:
         fresh=self.live.seen.get(self.client)==self.live.revision;self.live.who=self.who;self.e.commit(p,'MCP')
         if fresh:self.saw()
     def saw(self):self.live.seen[self.client]=self.live.revision
+    def bind(self):
+        """This agent now works in the open project, because it asked for it."""
+        self.live.bound[self.client]=self.live.project;self.saw()
+    loose=False # A question that may be asked although this project gives no edit permission, such as opening another one.
 
 class Live(QObject):
     """Off, Read or Edit. Changing between Read and Edit keeps the connection. Off ends it for every agent."""
     request=Signal(object);changed_state=Signal()
     def __init__(self,home,settings):
         super().__init__(home if isinstance(home,QObject) else None)
-        self.home=home;self.editor=None;self.mode='Off';self.access=Access(settings)
+        self.home=home;self.editor=None;self.mode='Off';self.barred=False;self.session={};self.bound={};self.access=Access(settings)
         self.made=set();self.held=False;self.log=[];self.clients={};self.names={};self.who='Agent';self.pending=False;self.review=False;self.ask=None
         self.history=[];self.revision=0;self.seen={};self.keys=OrderedDict();self.kept=OrderedDict();self.replies=OrderedDict();self.open={};self.cache=Cache();self.ids=[];self.project='';self.token=''
-        self.timer=QTimer(self);self.timer.timeout.connect(self.cache.expire);self.timer.start(30000);self.request.connect(self.handle)
+        self.timer=QTimer(self);self.timer.timeout.connect(self.cache.expire);self.timer.start(30000);self.guard=QTimer(self);self.guard.timeout.connect(self.present);self.guard.start(5000);self.request.connect(self.handle)
     # Projects ----------------------------------------------------------------
     def attach(self,editor):
-        """The window of a project opened. Connected agents continue there only when an agent or an 'all projects' choice brought them."""
+        """The window of a project opened. Agents stay connected. They can work in it only when the user allowed this project."""
         self.editor=editor;self.project=identity(editor.path);self.history=[];self.cache.clear();self.remembered(editor)
-        if self.mode!='Off':self.revision+=1;self.announce()
-        level=self.access.level(self.project)
-        if level and (self.mode=='Off' or (self.mode=='Edit' and (level=='Read Only' or level=='Edit with Review' and not self.review))):
-            try:self.grant(level)
-            except Exception as exc:LOG.warning('Agent access could not start: %r',exc)
-        self.tell()
+        self.revision+=1;self.settle();self.tell();self.changed_state.emit()
+    def allowed(self,project):
+        """The access the user gave for a project: in this session, remembered, or for all projects."""
+        return self.session.get(project) or self.access.level(project) or ''
+    def remembers(self):return bool(self.access.data['everywhere'] or self.access.data['projects'] or self.session)
+    def settle(self):
+        """Take the access of the open project. Without one the connection stays, but the project is closed to agents."""
+        if self.mode=='Off' and not self.remembers():return
+        level=self.allowed(self.project) if self.editor else self.access.data['everywhere'];self.barred=not level
+        mode,self.review=(LEVELS[level][0],LEVELS[level][1]) if level else ('Read',True)
+        try:self.enable(mode)
+        except Exception as exc:LOG.warning('Agent access could not start: %r',exc);return
+        if self.mode!='Off':self.announce()
+    def best(self):
+        """The access for a project that an agent makes."""
+        if self.editor and not self.barred:return self.level
+        order=list(LEVELS);given=[self.access.data['everywhere'],*self.access.data['projects'].values(),*self.session.values()];return max((g for g in given if g),key=order.index,default='Edit with Review')
     # Retries after a restart. The answers are kept with a fingerprint of the exact saved file, so an answer is
     # only given again when the opened project really contains that edit.
     def notebook(self):
@@ -101,12 +119,20 @@ class Live(QObject):
         except (OSError,ValueError,AttributeError):pass
     def detach(self,editor):
         if self.editor is not editor:return
-        if self.mode!='Off' and self.access.data['everywhere']:self.editor=None;self.history=[];self.revision+=1;self.cache.clear()
-        else:self.enable('Off');self.editor=None
+        if self.project not in self.made:self.session.pop(self.project,None) # “Until this project closes”
+        self.editor=None;self.history=[];self.revision+=1;self.cache.clear()
+        if self.mode!='Off':
+            if self.remembers():self.settle()
+            else:self.enable('Off')
         self.tell()
-    def moved(self):
-        """Save As or a rename changed the project's address. Agents keep their connection."""
-        old,self.project=self.project,identity(self.editor.path);self.access.moved(old,self.project)
+    def moved(self,copy=False):
+        """Save As or a rename changed the project's address. Agents that work in this window stay with it."""
+        old,self.project=self.project,identity(self.editor.path);self.access.moved(old,self.project,copy)
+        for box in (self.session,):
+            if old in box:box[self.project]=box[old] if copy else box.pop(old)
+        if old in self.made:self.made.add(self.project)
+        for k,v in self.bound.items():
+            if v==old:self.bound[k]=self.project
         if self.mode!='Off':self.announce()
         self.tell()
     presence=staticmethod(presence)
@@ -115,8 +141,16 @@ class Live(QObject):
         from engine.version import VERSION
         presence(version=VERSION,access=self.level,project=self.project if self.editor else '')
     def announce(self):
-        for k in (self.project,*([STUDIO] if self.access.data['everywhere'] else [])):
+        """The address of the application is always there, so one registration is enough. What an agent may do is decided per project."""
+        for k in (STUDIO,'' if self.barred or not self.editor else self.project):
             if k and k not in self.ids:publish(k,self.token);self.ids.append(k)
+    def present(self):
+        """Another window or a crash may have taken an address away. Put it back."""
+        if self.mode=='Off':return
+        for k in self.ids:
+            try:
+                if not taken(k,self.token):publish(k,self.token)
+            except Exception as exc:LOG.warning('Session address: %r',exc)
     def changed(self,old,new,source):
         self.revision+=1
         before={c['id']:c for c in old['clips']};after={c['id']:c for c in new['clips']};changed=[k for k in before.keys()|after.keys() if before.get(k)!=after.get(k)]
@@ -134,24 +168,23 @@ class Live(QObject):
             raise error
     # Permission ----------------------------------------------------------------
     @property
-    def level(self):return level_of(self.mode,self.review)
+    def level(self):return 'No access to this project' if self.barred and self.mode!='Off' else level_of(self.mode,self.review)
     @property
-    def full(self):return self.mode=='Edit' and not self.review
+    def full(self):return self.mode=='Edit' and not self.review and not self.barred
     def grant(self,level):
         """Off or one of LEVELS. Connected agents notice at their next request and do not have to reconnect."""
-        self.held=False
-        if level!='Off':self.review=LEVELS[level][1]
+        self.held=False;self.barred=False
+        if level!='Off':
+            self.review=LEVELS[level][1]
+            if self.editor:self.session[self.project]=level
         self.enable('Off' if level=='Off' else LEVELS[level][0]);self.changed_state.emit();self.tell()
     def resume(self):
-        """At the start of the application: continue a choice for all projects that the user asked to remember."""
-        level=self.access.data['everywhere']
-        if level and self.mode=='Off':
-            try:self.grant(level)
-            except Exception as exc:LOG.warning('Agent access could not start: %r',exc)
+        """At the start of the application: continue the choices that the user asked to remember. Without a project, agents can only list and open allowed ones."""
+        if self.mode=='Off' and (self.access.data['everywhere'] or self.access.data['projects']):self.settle();self.changed_state.emit();self.tell()
     def pause(self,on):self.held=bool(on);self.changed_state.emit()
     def renew(self):
         """New session key. Agents fetch it by themselves."""
-        mode=self.mode;self.enable('Off');self.enable(mode)
+        mode,held=self.mode,(self.session,self.made,self.bound);self.session,self.made,self.bound={},set(),{};barred=self.barred;self.enable('Off');self.session,self.made,self.bound=held;self.barred=barred;self.enable(mode)
     def enable(self,mode):
         if self.mode==mode:return
         if mode!='Off' and self.mode!='Off':
@@ -167,7 +200,7 @@ class Live(QObject):
                 try:Client(PIPE+old[:16],family='AF_PIPE',authkey=bytes.fromhex(old)).close()
                 except Exception:pass
             threading.Thread(target=wake,daemon=True).start()
-        if mode=='Off':self.made.clear();self.tell();return
+        if mode=='Off':self.made.clear();self.session.clear();self.bound.clear();self.barred=False;self.tell();return
         self.token=secrets.token_hex(32);listener=Listener(PIPE+self.token[:16],family='AF_PIPE',authkey=bytes.fromhex(self.token))
         try:self.announce()
         except Exception:listener.close();raise
@@ -202,7 +235,7 @@ class Live(QObject):
         self.pending=True;self.ask=box;late=[];QTimer.singleShot(20000,box,lambda:(late.append(1),box.reject()))
         def ended(r):
             self.pending=False;self.ask=None
-            if r==QMessageBox.Yes and call.valid and self.mode=='Edit':run()
+            if r==QMessageBox.Yes and call.valid and (self.mode=='Edit' or call.loose):run()
             else:call.fail(ValueError(('Nobody answered the question in HoshiFrame Studio within 20 seconds. Ask the user, then send the request again.' if late else 'Not approved by the user') if call.valid else 'Access revoked'))
         box.finished.connect(ended);box.open()
     # Requests ------------------------------------------------------------------
@@ -214,19 +247,19 @@ class Live(QObject):
             if self.mode=='Off' or key!=self.token:raise ValueError('Access revoked')
             from .desk import TOOLS
             action=req['tool'];client=str(req.get('client','unknown'))[:64]
-            if action=='disconnect':self.clients.pop(client,None);q.put({'data':True});return
+            if action=='disconnect':self.clients.pop(client,None);self.bound.pop(client,None);q.put({'data':True});return
             self.clients[client]=time.monotonic()
             if client not in self.names or req.get('agent'):
                 from engine.activity import clean
                 if len(self.names)>200:self.names.clear()
                 self.names[client]=clean(req.get('agent')) or 'Agent'
-            if action=='ping':q.put({'data':True});return
+            if action=='ping':q.put({'data':True}|({'aimed':self.bound[client]} if client in self.bound else {}));return
             if action in ('batch','scene_3d','graphics_2d','shaders','assets') and req.get('idempotency_key') is not None:
                 import hashlib
                 name=req['idempotency_key']
                 if not isinstance(name,str) or not 1<=len(name)<=120:raise ValueError('Invalid idempotency key')
                 slot=(self.names[client],self.project,name)
-                digest=hashlib.sha256(json.dumps(req.get('operations') if action=='batch' else {k:v for k,v in req.items() if k not in ('client','agent','rid','revision')},sort_keys=True).encode()).digest()
+                digest=hashlib.sha256(json.dumps(req.get('operations') if action=='batch' else {k:v for k,v in req.items() if k not in ('client','agent','rid','revision','aimed','only','registered')},sort_keys=True).encode()).digest()
                 if slot in self.keys and self.keys[slot]!=digest:raise ValueError('Idempotency key used for different operations')
                 if slot in self.kept:self.keys.setdefault(slot,digest);q.put(self.kept[slot]);return
                 self.keys[slot]=digest;req['keep']=slot
@@ -241,7 +274,7 @@ class Live(QObject):
             need,anywhere,fn=TOOLS[action];call=Call(self,req,q,key,client,self.names[client]);self.who=call.who
             if req.get('rid'):self.open[(client,req['rid'])]=call
             self.log=(self.log+[time.strftime('%H:%M:%S')+'  '+action])[-100:]
-            if not self.editor and not anywhere:raise ValueError('No project is open. Use list_projects, open_project or create_project.')
+            if not anywhere:self.aim(client,req)
             if need=='edit':call.writes()
             if self.editor:self.editor.statusBar().showMessage('MCP   •   '+action,3000)
             offset=req.get('offset',0)
@@ -252,5 +285,13 @@ class Live(QObject):
             if call:call.fail(exc)
             else:
                 if not isinstance(exc,ValueError):LOG.warning('MCP request failed: %r',exc)
-                q.put({'error':str(exc)[:600]})
+                q.put({'error':str(exc)[:600]}|({'detail':d} if (d:=describe(exc)) else {}))
+    def aim(self,client,req):
+        """An agent works in one project until it chooses another one. Nobody else can move its edits somewhere else."""
+        if not self.editor:raise Problem('No project is open. Use list_projects, open_project or create_project.','no_project','invalid_reference','open_project')
+        if self.barred:raise Problem('The user has not allowed agents in the project that is open now. They can allow it in Agent → Assistant Settings. Access to this one project is enough. You can also open a project that is already allowed, see list_projects.','project_not_allowed','permission','list_projects')
+        want=self.bound.get(client) or req.get('aimed')
+        if want and want!=self.project:
+            raise Problem(f'Another project is open now: “{self.editor.path.stem}” ({self.project}). You work in {want}. Nothing was read or changed. Call select_project with the project you mean. Do this only if it fits your task.','other_project','invalid_reference','select_project',working_in=want,open=self.project)
+        self.bound[client]=self.project
 LATER=object()

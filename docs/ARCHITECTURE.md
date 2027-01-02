@@ -22,7 +22,7 @@ Python and Qt (PySide6). FFmpeg through PyAV reads and writes media. OpenGL 3.3 
 | Shaders | `engine/shaders.py`, `shader_library.py`, `shader_ui.py` | shaders, shader_ui |
 | Assets | `engine/library*.py`, `library_ui.py` | assets |
 | Separate processes | `engine/worker.py`, `render_worker.py`, `engine/exporting.py`, `encoders.py`, `formats.py` | isolation, codecs |
-| Agents | `agent.py`, `bridge/`, `cli.py` | connection, desk, agents, isolation, codex_client |
+| Agents | `agent.py`, `bridge/`, `cli.py` | connection (sessions, once, jobs), desk, agents, isolation, longform, codex_client |
 | Saving | `engine/project.py`, `checkpoints.py`, `collect.py` | recovery, collect |
 | Speech, optional | `speech_worker.py`, `voice_worker.py`, `engine/voices.py` | speech, voice |
 | Packages | `tools/package.py`, `tools/release.py`, `packaging/` | package |

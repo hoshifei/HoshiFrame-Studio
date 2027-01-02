@@ -83,7 +83,7 @@ def codec_of(stream):
 def unreadable(stream,path):
     """A text for a person when a stream has no decoder here."""
     name=codec_of(stream) or tag_of(path,stream.index) or 'unknown';nice=NAMES.get(name,name)
-    if name=='hevc':return 'This video is HEVC (H.265). HoshiFrame Studio reads it with the decoder of Windows, which is missing on this computer. Install “HEVC Video Extensions” from the Microsoft Store, or convert the file to H.264 or AV1.'
+    if name=='hevc':return 'This video is HEVC (H.265). HoshiFrame Studio reads it with the decoder of Windows, which is missing on this computer. Install “HEVC Video Extensions” from the Microsoft Store, or convert a copy to H.264 or AV1. Recorders such as OBS and the NVIDIA app can also record H.264 or AV1 directly.'
     if name in ('h264','aac'):return f'This file is {nice}. HoshiFrame Studio reads it with the decoder of Windows, which is missing on this computer. Windows N needs the free Media Feature Pack: Settings → System → Optional features.'
     return f'This file is {nice}, which HoshiFrame Studio does not include. Convert it to H.264, AV1, VP9 or FFV1 first.' if stream.type=='video' else f'The sound is {nice}, which HoshiFrame Studio does not include. Convert it to AAC, FLAC, Opus or WAV first.'
 def tag_of(path,index):
@@ -93,3 +93,32 @@ def tag_of(path,index):
     for name,marks in dict(prores=(b'apch',b'apcn',b'apcs',b'apco',b'ap4h',b'ap4x',b'V_PRORES'),dnxhd=(b'AVdn',b'AVdh'),eac3=(b'ec-3',b'A_EAC3'),dts=(b'dtsc',b'dtsh',b'A_DTS'),truehd=(b'A_TRUEHD',b'mlpa'),cfhd=(b'CFHD',),vc1=(b'WVC1',b'vc-1'),wmv3=(b'WMV3',)).items():
         if any(m in head for m in marks):return name
     return None
+def sampling(stream):
+    """What a video stream asks of its decoder, for a person: 'H.264, High 10'."""
+    c=stream.codec_context;name=codec_of(stream);nice=NAMES.get(name,(name or 'unknown').upper());profile=str(getattr(c,'profile',None) or '') if c else ''
+    return nice+(', '+profile if profile else '')
+REASONS={'10':'It stores 10 bit per color.','4:2:2':'It stores colors in 4:2:2.','4:4:4':'It stores colors in 4:4:4 (in OBS: color format I444 or RGB).'}
+def undecodable(stream,path,exc=None):
+    """A text for a person when a decoder exists but cannot read this stream."""
+    name=codec_of(stream);what=sampling(stream)
+    if stream.type!='video':return f'The sound is {what}, and its data cannot be read. The file may be damaged.'
+    why=next((text for mark,text in REASONS.items() if mark in str(getattr(stream.codec_context,'profile','') or '')),'') if name=='h264' else ''
+    if why:return f'The picture is {what}. {why} The decoder of Windows reads H.264 only in 8 bit and 4:2:0, so the picture is not available although the sound is. The file itself is fine. Convert a copy, or record in H.264 with the color format NV12, or in AV1.'
+    return f'The picture is {what}, but it could not be decoded. The file may be damaged or use a rare variant. The sound alone may still be readable with “Import audio only…”.'
+def unfinished(path):
+    """An MP4 or MOV without its index comes from a recorder that stopped unexpectedly."""
+    from pathlib import Path
+    path=Path(path)
+    if path.suffix.lower() not in ('.mp4','.mov','.m4v','.m4a','.3gp'):return ''
+    try:
+        size=path.stat().st_size;at=0;seen=[]
+        with path.open('rb') as f:
+            while at+8<=size and len(seen)<64:
+                f.seek(at);h=f.read(16);n=int.from_bytes(h[:4],'big');kind=h[4:8]
+                if n==1:n=int.from_bytes(h[8:16],'big')
+                seen.append(kind)
+                if n==0:break
+                if n<8:break
+                at+=n
+    except OSError:return ''
+    return 'This recording was not finished: its index is missing, for example because the recorder or the computer stopped. The data may still be there. Repair a copy with the recorder (OBS: File → Remux Recordings) and import the result. Recording to MKV avoids this.' if b'ftyp' in seen and b'moov' not in seen else ''

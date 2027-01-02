@@ -16,4 +16,4 @@ HoshiFrame Studio has no account, no telemetry, no advertising and no automatic 
 | Waveforms | Highest and lowest sound levels of used files in `%LOCALAPPDATA%\HoshiFrame\Waves`, at most 300 MB. They can be deleted |
 | Folder of a project | The project, a backup copy, proxies |
 
-Project files hold the full paths of your media. *Collect project and files* uses paths inside the new folder instead. A video of an agent session is drawn from the recorded edits, never from your screen.
+A report about a media file (*Copy report*) holds no file name and no folder. Project files hold the full paths of your media. *Collect project and files* uses paths inside the new folder instead. A video of an agent session is drawn from the recorded edits, never from your screen.

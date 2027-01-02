@@ -8,7 +8,7 @@ Please use **Security → Report a vulnerability** in this repository. It is pri
 - **Shaders** are checked, then tried in a separate process before the editor draws them.
 - **Projects and asset packages** are data. Paths out of a package, links, programs and oversized files are refused. Scripts and links in an SVG are left out.
 - **Exports, playback helpers and shader trials** run in processes of their own. They have a memory limit and are ended when they stop answering.
-- **Agents** are off at first. The bridge is a named pipe of your Windows account, not a network port, with an encrypted key per session. Agents cannot delete files, publish, install, run system commands, unlock tracks or give themselves access.
+- **Agents** are off at first. The bridge is a named pipe of your Windows account, not a network port, with an encrypted key per session. Access is given per project. The address of the application is reachable while access is on, but projects you did not allow stay closed: agents can only ask you to open them. Agents cannot delete files, publish, install, run system commands, unlock tracks or give themselves access.
 - **The microphone** is opened only by a button or key that a person presses. No agent tool can start it, and it is off during a pause.
 
 ## What stays inside the editor

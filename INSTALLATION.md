@@ -3,7 +3,7 @@ Windows x64. Tested on Windows 11. The program is **not signed**.
 
 ## Check the download
 ```powershell
-Get-FileHash .\HoshiFrame-Studio-0.2.0-Windows-x64-Setup.exe
+Get-FileHash .\HoshiFrame-Studio-0.2.1-Windows-x64-Setup.exe
 ```
 The value must be the one in `SHA256SUMS.txt` of the same release. Windows SmartScreen may still say that the publisher is unknown. If the value is right and you trust this project, choose *More info → Run anyway*. If it differs, delete the file. Never turn off Windows security for it.
 
@@ -12,7 +12,7 @@ Start the Setup file. It installs for your account into `%LOCALAPPDATA%\Programs
 
 **Unattended**
 ```powershell
-.\HoshiFrame-Studio-0.2.0-Windows-x64-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="fileassoc,addtopath" /LOG="$env:TEMP\hoshiframe-setup.log"
+.\HoshiFrame-Studio-0.2.1-Windows-x64-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="fileassoc,addtopath" /LOG="$env:TEMP\hoshiframe-setup.log"
 ```
 | Option | Meaning |
 |---|---|
@@ -22,7 +22,7 @@ Start the Setup file. It installs for your account into `%LOCALAPPDATA%\Programs
 
 Exit code 0 means installed. Setup stops without a change while the editor is open. `Start-Process -Wait` waits for the end.
 
-**Update.** Save, close the editor and start the new Setup. It replaces the program files only.
+**Update.** Save, close the editor and start the new Setup. It replaces the program files only. Agent connections of the old version are closed. Then restart Codex or Claude once, so that it starts the new connection program. The registration stays as it is.
 
 **Uninstall.** Windows Settings → Apps, or unattended `"%LOCALAPPDATA%\Programs\HoshiFrame Studio\unins000.exe" /VERYSILENT`. Projects, recordings and settings **stay**.
 

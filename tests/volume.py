@@ -76,7 +76,7 @@ def line(root,shots=None):
     e.apply(volume.change(e.p,{clips()[0]['id']},-9));e.save();q=read(e.path);assert next(c for c in q['clips'] if c['id']==clips()[0]['id'])['gain']==gain(0)
     loud=e.play.pcm(e.p,R//2,R) if hasattr(e.play,'pcm') else mix(e.p,R//2,R)
     from engine.media import export
-    export(e.p,str(root/'out.mp4'),threading.Event(),lambda *a:None);out=probe(root/'out.mp4',30);from engine import peaks
+    from tests.clips import worker;worker(export)(e.p,str(root/'out.mp4'),threading.Event(),lambda *a:None);out=probe(root/'out.mp4',30);from engine import peaks
     w=peaks.get(str(root/'out.mp4'));lvl=lambda a,b:float(np.mean(w.decibels(a,b)));raw=edit(e.p,volume.fixed(e.p,{c['id'] for c in clips()},100));r1=lambda q,a,b:10*math.log10((mix(q,int(a*R),int((b-a)*R))**2).mean())
     # AAC leaves out the top of white noise, about 1 dB, in both parts alike.
     print('export',round(lvl(1,3),2),round(lvl(5,7),2),'mix',round(r1(e.p,1,3),2),round(r1(e.p,5,7),2),'before',round(r1(raw,1,3),2));full=lambda a,b:10*math.log10(np.mean(10**(w.decibels(a,b)/10)));assert abs((full(5,7)-full(1,3))-(r1(e.p,5,7)-r1(e.p,1,3)))<.15 and abs(full(5,7)-r1(e.p,5,7))<1.3 and abs(r1(raw,1,3)-r1(e.p,1,3)-9)<.05

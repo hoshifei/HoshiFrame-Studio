@@ -1140,17 +1140,17 @@ class Editor(QMainWindow):
     def dropEvent(self,e):
         self.import_files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
     @staticmethod
-    def gather(names,fps):
+    def gather(names,fps,audio_only=False):
         """Read each file on its own, so one bad file cannot stop the others."""
         good,bad=[],[]
         for name in names:
             try:
-                m=probe(name,fps);quiet=m.pop('unheard','');good.append(m)
-                if quiet:bad.append((Path(name).name,'Imported without sound. '+quiet))
+                m=probe(name,fps,not audio_only);quiet=m.pop('unheard','');good.append(m)
+                if quiet:bad.append(Refused(name,'Imported without sound. '+quiet,kept=True))
             except Exception as exc:
                 plain=type(exc) is ValueError # Decoder errors also derive from ValueError.
                 if not plain:log.LOG.warning('Import failed for a %s file: %s',Path(name).suffix,type(exc).__name__)
-                bad.append((Path(name).name,str(exc) if plain else 'The file was not found.' if isinstance(exc,FileNotFoundError) else 'The file is damaged or not a supported format.'))
+                bad.append(Refused(name,str(exc) if plain else 'The file was not found.' if isinstance(exc,FileNotFoundError) else 'The file is damaged or not a supported format.'))
         return good,bad
     def add_fonts(self,names):
         from engine import fonts
@@ -1168,7 +1168,7 @@ class Editor(QMainWindow):
         if kits:self.panels.open(self.assets_dock);self.assets.load(kits)
         if not names:return
         self.statusBar().showMessage(f'Importing {len(names)} file(s)…')
-        self.background(lambda:self.gather(services.expand(names),fps),lambda r:self.imported(*r,drop if sid==sequences.identity(self.p) else None,fps,audio_only,folder))
+        self.background(lambda:self.gather(services.expand(names),fps,audio_only),lambda r:self.imported(*r,drop if sid==sequences.identity(self.p) else None,fps,audio_only,folder))
     def load(self,names):
         """Import and wait. Used by scripts and tests."""
         if names:self.imported(*self.gather(names,rate(self.p)))
@@ -1194,10 +1194,16 @@ class Editor(QMainWindow):
         if drop and ids:self.place(ids,*drop,source)
         if bad:
             text=f'Imported {len(good)} of {len(good)+len(bad)} files.\n\n'+'\n'.join(f'{n}: {why}' for n,why in bad[:8])+(f'\n…and {len(bad)-8} more' if len(bad)>8 else '')
-            if good:self.notify(text,9000)
+            lost=[b for b in bad if getattr(b,'ways',None) and not b.kept and not audio_only]
+            if good or source!='editor' or lost:self.notify(text,9000)
             else:error(text)
+            if lost and source=='editor':self.refused(text,lost,drop)
         elif good and not media and not drop:self.notify('This media is already in the project.',3000)
         return ids
+    def refused(self,text,lost,drop=None):
+        """Say why a file was not imported and offer what can be done about it."""
+        from media_ui import Refusal
+        self.refusal=Refusal(self,'\n\n'.join(f'{n}\n{why}' for n,why in lost[:6]),lost,drop);self.refusal.show()
     def add(self):
         if self.source_id in self.p['media']:self.append([self.source_id])
     def add_selected(self):self.append(self.media_browser.chosen())
@@ -1205,18 +1211,18 @@ class Editor(QMainWindow):
         """Add after the last clip on the main tracks."""
         if not ids:return self.notify('Select media in the library first.')
         self.place(ids,None,max([0]+[c['at']+c['length'] for c in self.p['clips'] if c['track'] in (('A1',) if self.p['media'][ids[0]]['kind']=='audio' else ('V1',))]))
-    def place(self,ids,track,at,source='editor'):
-        """Put media on the timeline without covering anything."""
+    def place(self,ids,track,at,source='editor',part=None):
+        """Put media on the timeline without covering anything. Returns why it was not possible, or None."""
         from timeline import landing
         p=self.p;first=None
         try:
             for k in ids:
-                spot=landing(p,k,track or ('A1' if p['media'][k]['kind']=='audio' else 'V1'),at)
+                spot=landing(p,k,track or ('A1' if p['media'][k]['kind']=='audio' else 'V1'),at,part=part)
                 if not spot:raise ValueError('That track is locked. Unlock it or choose another one.')
                 p=edit(p,[dict(action='append',media=k,track=spot[0],audio_track=spot[1],at=spot[2],part='audio' if spot[0][0]=='A' and p['media'][k]['kind']!='audio' else None)])
                 clip_=next(c for c in reversed(p['clips']) if c['track']==spot[0] and c['at']==spot[2]);first=first or clip_
                 at=clip_['at']+clip_['length']
-        except ValueError as exc:return self.notify(str(exc))
+        except ValueError as exc:self.notify(str(exc));return str(exc)
         self.sel=first['id'];self.group=set();self.layer_active=False
         self.commit(p,source);self.seek(first['at'])
     def place_range(self,v,track,at,source='editor'):
@@ -1253,7 +1259,7 @@ class Editor(QMainWindow):
         if not path:return False
         save(path,self.p);moved=path!=self.path
         self.path=path;remember(path)
-        if moved:self.live.moved()
+        if moved:self.live.moved(copy=True)
         self.live.written(path)
         self.clear_recovery()
         index_project(self.p,path);self.dirty=False;self.refresh_cover();self.sync()
@@ -1396,8 +1402,17 @@ class Editor(QMainWindow):
         SET.setValue('workspace014',self.page);SET.setValue('row017',getattr(self,'normal_row',None) or self.timeline.row)
         self.check.stop();self.autotimer.stop()
         if not self.handover:self.home.refresh();self.home.show()
-        self.deleteLater()
+        import tidy
+        tidy.release(self,dict(alive=False,handover=self.handover,path=self.path,p=dict(self.p),history=[],future=[],home=self.home,live=self.live,dirty=False));self.deleteLater()
 
+class Refused(tuple):
+    """(name, reason) of a file that was not imported, or not completely. The path is kept to offer ways on."""
+    def __new__(cls,path,why,kept=False):self=super().__new__(cls,(Path(path).name,why));self.path=str(path);self.kept=kept;self.ways=self.look() if not kept else ();return self
+    def look(self):
+        """Ways on for a file whose content is fine but cannot be read here. Nothing for a damaged or missing one."""
+        from engine import diagnose
+        try:d=diagnose.facts(self.path);return tuple(d['ways']) if str(d.get('code','')).startswith('unsupported') else ()
+        except Exception:return ()
 def seen_by_user(window):return (window.isVisible() or window.isMinimized()) and not window.testAttribute(Qt.WA_DontShowOnScreen) and QApplication.platformName()!='offscreen' or bool(os.environ.get('HOSHI_ASK'))
 def start():
     app=QApplication.instance() or QApplication(sys.argv)
@@ -1423,6 +1438,8 @@ def launch(argv=(),show=True):
     from bridge.session import sweep
     sweep();home.live.resume();home.live.tell();home.watch_update()
     build.hold()
+    import tidy
+    home.collector=tidy.Collector(home,lambda:bool(home.editor and home.editor.alive and home.editor.play.running))
     wanted=argv[1] if len(argv)==2 and argv[0]=='--open' else argv[0] if len(argv)==1 and argv[0].lower().endswith(EXT) else None # Windows passes only the path for a double click.
     if wanted:QTimer.singleShot(0,lambda:home.open(Path(wanted)))
     return app,home

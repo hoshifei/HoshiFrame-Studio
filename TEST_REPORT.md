@@ -1,3 +1,52 @@
+# Test report for 0.2.1
+2027-01-02, one laptop: Windows 11 Home, Ryzen 7 7445HS, RTX 4050 Laptop, Radeon 740M, 16 GB, in normal use by other programs. All tests are automatic. The results for [0.2.0](#test-report-for-020) are below.
+
+> **Not tested, in addition to the list of 0.2.0 below**
+> - The original file of the user who reported a gameplay video that came in as sound only. The fault that was found fits the report, but it is **not confirmed** as the cause.
+> - Recordings made by the programs named in [Formats](docs/MEDIA.md#recorders). The files are imitations of theirs, made with FFmpeg.
+> - HEVC with the extension of Windows.
+> - A session led by an AI model. Codex itself was tested as a client, with fixed calls. Claude Code and Claude Desktop were not.
+
+## Reported problems
+| Problem | In 0.2.0 | In 0.2.1 |
+|---|---|---|
+| A video dropped on or below the sound tracks loses its picture | reproduced, 28 places | 0 places. `tests.importing drop` |
+| Registration stops working after another project, a copy, Save As or a restart | reproduced | pass. `tests.connection once` and `sessions` |
+| A copy made by an agent cannot be edited by it | reproduced | pass. `tests.connection once`, `tests.desk` |
+| Closed projects stay in memory | reproduced, 8 of 8 | pass, 0 of 6. `tests.tidy` |
+| A crash on 1 January while a project was changed | not reproduced | The suspected cause is removed. Whether it was the cause is not known |
+
+## Codex
+`python -m tests.codex_client`: the installed **Codex CLI 0.154.0** with one registration and one session found all 56 tools, edited, made a working copy and edited it, was refused while a project was open that nobody had allowed, returned to its copy, and continued after HoshiFrame was closed and started again. No account and no AI model was used.
+
+## Recordings
+`tests.media_files`, with the FFmpeg of the packages: 15 kinds of recordings import with picture and sound at the right rate, and sound, waveform and picture start at the same place. Eight kinds of files that cannot be read are refused with codec and reason. Conversion was tested with an FFmpeg 9.0.2 of another program on this computer: H.264 High 10 and ProRes to FFV1, H.264 4:4:4 and HEVC to H.264. The originals stayed the same.
+
+`tests.longform`: an agent edits a 16-minute 1080p60 recording with two sound tracks.
+
+| Step | Result |
+|---|---|
+| Import | 2.8 s, second sound track 9.6 s |
+| Timeline | 192 clips, 48 captions and layers, pictures, music that gets quieter |
+| Answer of `project_context` | 17 ms (middle value) |
+| Answer of `batch_operations` | 45 ms (middle value), 517 ms at most |
+| Save and open again | 1.1 s |
+| Memory | 529 to 770 MB |
+
+## Setup
+`tests.upgrade` installs the published 0.2.0 under a test name, connects two agent programs and updates it: every program file is new, notes and projects stay. When another program uses the files, Setup stops before it changes anything. Removing works with connected agents too.
+
+## Whole suite
+`python -m tools.suite` from source, three tests at a time: **101 of 104 passed**. The other three:
+
+| Test | What happened |
+|---|---|
+| `rendering gpu` | Ends with a crash in a development installation, in 0.2.0 too. The FFmpeg of PyAV cannot open the encoder of Windows on the main thread and then damages it. With the FFmpeg of the packages it passes |
+| `voice` | The first two parts pass. The third needs the optional speech runtime, which is not installed in the folder of the test |
+| `external` | All checks pass. Windows reported a fault while the test ended itself. The same fault appears in every run of 0.2.0 |
+
+The suite found two faults of this update before its release, a crash when a project closes and three agent tools that no longer worked. Both are corrected.
+
 # Test report for 0.2.0
 2027-01-01, one laptop: Windows 11 Home, Ryzen 7 7445HS, RTX 4050 Laptop, Radeon 740M, 16 GB. All tests are automatic unless named otherwise.
 

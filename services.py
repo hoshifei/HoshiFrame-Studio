@@ -7,6 +7,7 @@ from engine import checkpoints,format as shape,log
 from engine.exporting import Progress,QUALITY,bitrate_for,HARDWARE
 from engine.project import end,edit,uid,save,read,new,validate,tracks,MEDIA,EXT
 from engine.media import probe
+from engine import streams as S
 from engine.timing import rate,cadence
 from engine.resources import limits,heavy,low_priority
 
@@ -98,7 +99,7 @@ def consolidating(good,folder,results,made):
 def sound_only(m):
     """The same file as a sound. Nothing is converted or written."""
     if not m['audio']:raise ValueError('This file has no sound: '+Path(m['path']).name)
-    return {k:v for k,v in m.items() if k not in ('width','height','rate','codec')}|dict(kind='audio')
+    return {k:v for k,v in m.items() if k not in ('width','height','rate','codec','rotation','alpha')}|dict(kind='audio')
 def add_media(p,found,audio_only=False,folder=''):
     """New library entries. A file that is already there keeps its entry."""
     canonical=lambda m:(str(Path(m['path']).resolve()).casefold(),m['kind']=='audio')
@@ -176,36 +177,67 @@ def separate(e,clip_id,source='editor'):
     sound['keys']={k:v for k,v in sound.get('keys',{}).items() if k in ('gain','pan')};sound.pop('ease',None)
     if not sound['keys']:sound.pop('keys')
     q=validate(dict(q,clips=[dict(o,part='video') if o['id']==c['id'] else o for o in q['clips']]+[sound]));e.commit(q,source);return sound['id']
-def write_sound(src,dest,job):
-    """Decode the sound of a file to a new WAV next to the project."""
+def write_sound(src,dest,job,track=0):
+    """Decode one sound track of a file to a new WAV next to the project. It starts with the first picture, so it stays in step."""
     import av,wave
     import numpy as np
     dest=Path(dest)
     if dest.exists():raise ValueError('Choose an unused filename.')
     part=dest.with_name(dest.name+'.part')
     try:
-        with av.open(str(src)) as box_,wave.open(str(part),'wb') as w:
+        with S.opened(src) as box_,wave.open(str(part),'wb') as w:
             if not box_.streams.audio:raise ValueError('This file has no sound.')
-            w.setparams((2,2,48000,0,'NONE',''));turn=av.AudioResampler(format='s16',layout='stereo',rate=48000);s=box_.streams.audio[0];total=float(box_.duration or 0)/1e6
+            w.setparams((2,2,48000,0,'NONE',''));turn=av.AudioResampler(format='s16',layout='stereo',rate=48000);s=S.sounds(box_)[track];total=float(box_.duration or 0)/1e6;zero=S.zero(box_,s);at=None
             for f in box_.decode(s):
                 if job.cancel.is_set():return None
-                for g in turn.resample(f):w.writeframes(g.to_ndarray().astype('<i2').tobytes())
+                for g in turn.resample(f):
+                    data=g.to_ndarray().astype('<i2').reshape(-1,2)
+                    if at is None:
+                        at=round((float(f.time or 0)-zero)*48000)
+                        if at>0:w.writeframes(bytes(4*min(at,48000*600)))
+                        skip=max(0,-at)
+                    if skip:n=min(skip,len(data));data=data[n:];skip-=n
+                    w.writeframes(data.tobytes())
                 if total and f.time:job.percent=min(99,int(100*f.time/total))
             for g in turn.resample(None):w.writeframes(g.to_ndarray().astype('<i2').tobytes())
         os.rename(part,dest);return str(dest)
     finally:part.unlink(missing_ok=True)
-def start_extract(e,key,who='You',done=None):
-    m=e.p['media'][key];folder=e.path.parent/'Generated';stem=Path(m['path']).stem;n=1
+def start_extract(e,key,who='You',done=None,track=1,under=None):
+    m=e.p['media'][key];folder=e.path.parent/'Generated';stem=Path(m['path']).stem+(f' sound {track}' if track>1 else '');n=1
+    if type(track)!=int or not 1<=track<=m.get('sounds',1):raise ValueError(f"This file has {m.get('sounds',1)} sound track(s).")
     while (folder/f'{stem}{"" if n==1 else " "+str(n)}.wav').exists():n+=1
     dest=folder/f'{stem}{"" if n==1 else " "+str(n)}.wav'
     def work(job):
         folder.mkdir(exist_ok=True);low_priority()
-        with heavy('Extracting sound',job.cancel):return write_sound(m['path'],dest,job)
+        with heavy('Extracting sound',job.cancel):return write_sound(m['path'],dest,job,track-1)
     def after(job):
         if job.state=='finished' and e.alive:
-            q,ids=add_media(e.p,[probe(dest,rate(e.p))]);e.commit(q,'MCP' if who!='You' else 'editor');job.result=dict(media=ids[0],path=str(dest))
+            q,ids=add_media(e.p,[probe(dest,rate(e.p))]);job.result=dict(media=ids[0],path=str(dest))
+            c=next((c for c in q['clips'] if c['id']==under),None) if under else None
+            if c and not c.get('timing') and c['start']<q['media'][ids[0]]['frames']:
+                # The new sound starts with the picture of the file, so the same source frames belong together.
+                from engine.tools import free_start
+                n=min(c['length'],q['media'][ids[0]]['frames']-c['start']);to=next((t for t in tracks(q) if t[0]=='A' and t not in q.get('locked',[]) and free_start(q,t,c['at'],n)==c['at']),None)
+                if not to:to=next(f'A{i}' for i in range(1,99) if f'A{i}' not in tracks(q));q=edit(q,[dict(action='track',mode='add',track=to)])
+                old={o['id'] for o in q['clips']};q=edit(q,[dict(action='overwrite',targets=[to],media=ids[0],start=c['start'],length=n,at=c['at'],only=True)]);job.result['clip']=next(o['id'] for o in q['clips'] if o['id'] not in old)
+            e.commit(q,'MCP' if who!='You' else 'editor')
         if done:done(job)
     return jobs().run('extract',Path(m['path']).name,work,after,who)
+def start_convert(e,path,kind,exe=None,who='You',done=None,drop=None):
+    """Make a readable copy beside the project with the FFmpeg of the person, and import it. Only after a person agreed."""
+    from engine import convert
+    if kind not in convert.KINDS:raise ValueError('Kind is '+' or '.join(convert.KINDS)+'.')
+    exe=exe or convert.program()
+    if not exe:raise ValueError('No ffmpeg.exe was found on this computer. HoshiFrame Studio does not include or download one. Convert the file with a program you have, or install FFmpeg and try again.')
+    folder=e.path.parent/'Converted';stem=Path(path).stem;end_=convert.KINDS[kind][1];n=1;sid=identity(e.p)
+    while (folder/f'{stem}{"" if n==1 else " "+str(n)}{end_}').exists():n+=1
+    dest=folder/f'{stem}{"" if n==1 else " "+str(n)}{end_}'
+    def work(job):folder.mkdir(exist_ok=True);return convert.make(path,dest,kind,exe,job.cancel,lambda n:setattr(job,'percent',n))
+    def after(job):
+        if job.state=='finished' and job.result and e.alive:
+            ids=e.imported([probe(dest,rate(e.p))],[],drop if sid==identity(e.p) else None,source='MCP' if who!='You' else 'editor');job.result=dict(job.result,media=ids[0])
+        if done:done(job)
+    return jobs().run('convert',Path(path).name,work,after,who)
 def start_proxy(e,key,width=1280,who='You'):
     from performance import proxies_folder
     from engine.proxy import make

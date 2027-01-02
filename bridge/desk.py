@@ -7,13 +7,14 @@ import services
 from work import jobs
 from engine import batch,checkpoints,format as shape
 from engine.activity import describe
-from engine.project import EXT,end,edit,tracks
+from engine.project import EXT,end,edit,tracks,save,read
 from engine.resources import low_priority
 from engine.timing import rate
 from engine.version import VERSION
 from .context import summary
 from .creative import catalog,compact_clip,scene
 from .live import LATER
+from .problems import Problem
 from timeline import HEAD,TALLEST
 from .session import identity
 TOOLS={}
@@ -58,7 +59,7 @@ def open_folder(path):
 def reach(c,paths,reading,then,title,text,detail='',force=False):
     """Continue when the user's choice covers these paths. Unknown folders are asked once and then remembered for the session."""
     live=c.live
-    if not reading and live.full and c.req['tool'] in ('create','export') and all(open_folder(p) for p in paths):return then()
+    if not reading and live.full and c.req['tool'] in ('create','duplicate','export') and all(open_folder(p) for p in paths):return then()
     if reading and live.full and (c.req['tool'] in ('import','scene_3d','graphics_2d') or c.get('action') in ('link','links','refresh_link','relink','find_missing','model')):
         for path in paths:local_media(path,c.get('action') in ('model','file') and Path(path).suffix.lower() in ('.glb','.gltf','.obj'),c.req['tool']=='import',c.req['tool']=='graphics_2d')
         return then()
@@ -69,8 +70,18 @@ def reach(c,paths,reading,then,title,text,detail='',force=False):
             then()
         return live.confirm(c,'Allow a folder',f"{c.who} wants to {'read media from' if reading else 'write files to'}:\n\n"+'\n'.join(new[:6]),yes,force=True,more='Allowed until HoshiFrame Studio closes. Add it in Assistant Settings to allow it always.')
     live.confirm(c,title,text,then,detail,force)
+def permissions(live):
+    """Plain facts about access, so an agent need not guess or ask for more than it needs."""
+    full=live.full;edit=live.mode=='Edit' and not live.barred;everywhere=bool(live.access.data['everywhere'])
+    out=dict(access=live.level,scope='all projects' if everywhere else 'this project, projects you create or copy from it, and others the user allowed',read=not live.barred and live.mode!='Off',edit=edit and not live.held,asks_before_each_change=edit and live.review,paused=live.held)
+    if full:out['note']='Editing, importing, saving and exporting in this project need no further approval. Access for all projects is not needed.'
+    elif live.barred:out['note']='Agents are not allowed in the open project. The user can allow it in Agent → Assistant Settings.'
+    elif edit:out['note']='Each change waits for the user. Full Editing Access removes the questions.'
+    elif live.editor:out['note']='Only reading is allowed. The user can choose Full Editing Access in Agent → Assistant Settings.'
+    out['always_ask']=['write into a folder outside the project folders','open a project the user has not allowed','voice downloads','first start of an external server'];out['never']=['delete or overwrite files','unlock tracks','change access','start a microphone']
+    return out
 def state(c):
-    live,e=c.live,c.e;out=dict(version=VERSION,project=live.project if e else None,name=e.path.stem if e else None,revision=live.revision,permission=live.mode,access=live.level,paused=live.held)
+    live=c.live;e=None if c.live.barred else c.e;out=dict(version=VERSION,project=live.project if e else None,name=e.path.stem if e else None,revision=live.revision,permission=live.mode,access=live.level,paused=live.held)
     if e:out|=dict(frames=end(e.p),fps=e.p['fps'],rate=round(rate(e.p),3),resolution=[e.p['w'],e.p['h']],playhead=e.f,clips=len(e.p['clips']),dirty=e.dirty)
     out['jobs']=[dict(job=j.id,kind=j.kind,percent=j.percent) for j in jobs().active()]
     return out
@@ -79,7 +90,11 @@ def state(c):
 def status(c):
     import build
     from engine.gpu import state as graphics
-    return state(c)|dict(graphics=dict(preference=graphics['prefer'],last_context=graphics['name'],reason=graphics['reason']),update_pending=build.changed(),handlers=len(TOOLS),connection='authenticated local pipe')
+    live=c.live
+    if c.e and not live.barred and not live.bound.get(c.client) and not c.req.get('aimed'):live.bound[c.client]=live.project
+    want=live.bound.get(c.client) or c.req.get('aimed');more=dict(permissions=permissions(live))
+    if want and want!=live.project or want and not c.e:more['working_in']=dict(project=want,open=False,note='Another project or none is open. Use select_project with the project you mean.')
+    return state(c)|more|dict(graphics=dict(preference=graphics['prefer'],last_context=graphics['name'],reason=graphics['reason']),update_pending=build.changed(),handlers=len(TOOLS),connection='authenticated local pipe')
 # Projects ------------------------------------------------------------------------
 def known(c):
     import studio
@@ -93,7 +108,7 @@ def projects(c):
     q=str(c.get('text','')).casefold();rows=[]
     for n in known(c):
         if q not in Path(n).stem.casefold():continue
-        row=dict(project=identity(n),name=Path(n).stem,open=bool(c.e and c.e.path==Path(n)))
+        row=dict(project=identity(n),name=Path(n).stem,open=bool(c.e and c.e.path==Path(n)),allowed=bool(c.live.allowed(identity(n))))
         try:info=card(n);row|=dict(length=info['length'],resolution=[info['w'],info['h']],fps=info['fps'])
         except Exception:row['problem']='This file cannot be read.'
         if Path(n+'.recovery').exists():row['recovery']=True
@@ -103,16 +118,19 @@ def projects(c):
 def switch(c,path,then,recover=None):
     """Move the window to another project. Unsaved work is never lost silently."""
     live=c.live;home=live.home;e=c.e;path=Path(path)
-    if e and e.path==path:return then()
+    if e and e.path==path:c.bind();return then()
     if Path(str(path)+'.recovery').exists() and recover is None:raise ValueError('This project has unsaved work from an earlier session. Pass recover=true to open it, or false for the last saved version.')
+    read(Path(str(path)+'.recovery') if recover else path) # A damaged file must not close the open project.
     if e and e.dirty:
         choice=c.get('unsaved','')
         if choice=='save':
             if not e.save():raise ValueError('The open project could not be saved.')
         elif choice=='discard':checkpoints.create(e.path,e.p,'Unsaved before switch');e.clear_recovery();e.dirty=False
         else:raise ValueError(f'{e.path.stem} has unsaved changes. Pass unsaved="save" or unsaved="discard". Discard keeps a checkpoint.')
-    if e:e.handover=True;e.close()
-    home.open(path,recover=bool(recover));c.saw();then()
+    if e:
+        if not live.barred:live.session.setdefault(live.project,live.level) # The agent may come back to it.
+        e.handover=True;e.close()
+    home.open(path,recover=bool(recover));c.bind();then()
 def dress(c):
     """Choices for a new environment."""
     panel=c.e.agents_panel
@@ -120,31 +138,82 @@ def dress(c):
     if c.get('live_agents'):c.e.panels.open(c.e.agents_dock)
     if c.get('record'):panel.keep.setChecked(True)
     if c.get('task'):panel.task(c.who,c.req['task'])
-@tool('create','edit',True)
+def outside(c):
+    """Opening and creating also work while no allowed project is open. Then the user is asked, unless the target is allowed."""
+    c.loose=not c.e or c.live.barred
+    if not c.loose:c.writes()
+    elif c.live.held:raise Problem('The user paused agent work.','paused','permission')
+    if c.req.get('only'):raise Problem('This connection is registered for one project only, so it cannot create, copy or open others. The user can register HoshiFrame Studio once for all projects with: hoshiframe mcp setup','bound_to_one_project','permission')
+@tool('create',anywhere=True)
 def create(c):
+    outside(c)
     import studio
     from projects import location
     w,h=services.size_of(c.get('preset'),c.get('width'),c.get('height'),(1920,1080));fps=c.get('fps',30);root=c.get('folder') or location(studio.SET);name=str(c.req['name'])
     if c.e and c.e.dirty and c.get('unsaved') not in ('save','discard'):raise ValueError(f'{c.e.path.stem} has unsaved changes. Pass unsaved="save" or unsaved="discard".')
     def go():
-        path=services.make_project(root,name,w,h,fps);c.live.made.add(identity(path))
+        level=c.live.best();before=c.live.project;path=services.make_project(root,name,w,h,fps);adopt(c,path,level,before)
         def ready():dress(c);c.ok(state(c)|dict(folder=str(path.parent)))
         switch(c,path,ready)
     Path(root).is_dir() or root==location(studio.SET) or (_ for _ in ()).throw(ValueError('That folder does not exist.'))
-    reach(c,[root],False,go,'Create a project',f'{c.who} wants to create the project “{name}” with {w} × {h} at {fps} fps.');return LATER
-@tool('open','edit',True)
+    text=f'{c.who} wants to create the project “{name}” with {w} × {h} at {fps} fps.'
+    if c.loose and not c.live.access.data['everywhere']:c.live.confirm(c,'Create a project',text,go,force=True)
+    else:reach(c,[root],False,go,'Create a project',text)
+    return LATER
+def adopt(c,path,level,source=''):
+    """A project made by an agent needs no setup by hand: it has the access of the project it came from."""
+    k=identity(path);c.live.made.add(k);c.live.session[k]=level;c.live.access.extend(source,k)
+@tool('select',anywhere=True)
+def select(c):
+    """Work in this project from now on. The open one needs only reading. Another one is opened."""
+    want=str(c.req['project'])
+    if c.e and not c.live.barred and want in (c.live.project,c.e.path.stem,str(c.e.path)):
+        if c.req.get('only') and c.req.get('registered')!=c.live.project:outside(c)
+        c.bind();return state(c)|dict(permissions=permissions(c.live))
+    return open_(c)
+@tool('open',anywhere=True)
 def open_(c):
+    if c.req.get('only') and str(c.req['project'])==c.req.get('registered'):c.req['only']=None
+    outside(c)
     want=str(c.req['project']);found=[n for n in known(c) if want in (identity(n),Path(n).stem,n)]
     if not found and Path(want).suffix==EXT and Path(want).is_file():found=[want]
     if not found:raise ValueError('No project with this name or ID. Use list_projects.')
     if len({identity(n) for n in found})>1:raise ValueError('Several projects have this name. Use the project ID from list_projects.')
-    def go():switch(c,found[0],lambda:c.ok(state(c)),c.req.get('recover'))
+    def go():
+        if not c.live.allowed(identity(found[0])):c.live.session[identity(found[0])]=c.live.best()
+        switch(c,found[0],lambda:c.ok(state(c)|dict(permissions=permissions(c.live))),c.req.get('recover'))
     listed=found[0]!=want
     # Full access to one project is not a permission for the user's other projects.
-    mine=c.live.access.data['everywhere'] or c.live.access.level(identity(found[0])) or identity(found[0]) in c.live.made
-    if listed:c.live.confirm(c,'Open a project',f'{c.who} wants to open and work in “{Path(found[0]).stem}”.',go,force=not mine)
+    mine=c.live.allowed(identity(found[0]))
+    if mine and c.loose:c.later(go)() # No allowed project is open. The user has already allowed this one, and opening changes nothing.
+    elif listed or not mine:c.live.confirm(c,'Open a project',f'{c.who} wants to open and work in “{Path(found[0]).stem}”.',go,force=not mine)
     else:reach(c,found,True,go,'Open a project',f'{c.who} wants to open “{Path(found[0]).stem}”.')
     return LATER
+@tool('duplicate',anywhere=False)
+def duplicate(c):
+    """A working copy. The original file stays exactly as it was saved."""
+    import studio
+    from projects import location,valid_name
+    e=c.e;outside(c);name=valid_name(str(c.get('name') or e.path.stem+' working copy').strip());root=Path(c.get('folder') or location(studio.SET));folder=root/name;dest=folder/(name+EXT)
+    if not root.is_dir():raise Problem('That folder does not exist.','unknown_folder','invalid_reference')
+    if folder.exists():raise Problem(f'“{name}” is already in that folder. Choose another name. Nothing was replaced.','name_taken','invalid_request')
+    stay=c.get('open',True) is False
+    def go():
+        live=c.live;old=dict(project=live.project,name=e.path.stem,path=str(e.path),revision=live.revision,unsaved=e.dirty,unchanged=True);level=live.level;source=live.project
+        folder.mkdir()
+        try:
+            if stay:save(dest,e.p)
+            else:
+                if e.dirty:checkpoints.create(e.path,e.p,'Before working copy')
+                e.save(path=dest)
+        except Exception:
+            if folder.is_dir() and not any(folder.iterdir()):folder.rmdir()
+            raise
+        if stay:studio.remember(dest)
+        adopt(c,dest,level,source)
+        if not stay:c.bind()
+        c.ok(dict(project=identity(dest),name=name,path=str(dest),folder=str(folder),revision=live.revision,selected=not stay,original=old,note='You now work in the copy. Undo history and media are kept. The original file was not changed.'+(' Its unsaved edits are in the copy and in a checkpoint of the original.' if old['unsaved'] else '') if not stay else 'The copy is saved and allowed. Call select_project with its project ID to work in it.'))
+    reach(c,[str(root)],False,go,'Make a working copy',f'{c.who} wants to copy “{e.path.stem}” to “{name}”'+('.' if stay else ' and continue in the copy.'));return LATER
 def settings_text(e):
     p=e.p;import_=e.autotimer.interval()//1000
     return dict(name=e.path.stem,width=p['w'],height=p['h'],aspect=shape.aspect(p['w'],p['h']),fps=round(rate(p),3),frames=end(p),seconds=round(end(p)/rate(p),3),folder=str(e.path.parent),autosave_seconds=import_,dirty=e.dirty,policies=shape.POLICIES,timing=shape.TIMINGS,presets=list(shape.PRESETS))
@@ -182,6 +251,7 @@ def save_(c):
         if c.live.full and open_folder(folder):begin()
         else:reach(c,[str(folder)],False,begin,'Collect a project',f'{c.who} wants to copy this project and its files to {folder/name}.')
         return LATER
+    old=c.live.project
     def go():
         if name:
             from projects import valid_name
@@ -190,7 +260,8 @@ def save_(c):
             if not folder.is_dir():raise ValueError('That folder does not exist.')
             e.save(path=dest)
         else:e.save()
-        c.ok(state(c)|dict(saved=e.path.name))
+        if name:adopt(c,e.path,c.live.level,old);c.bind()
+        c.ok(state(c)|dict(saved=e.path.name)|(dict(original=old,note='You now work in the new file. The original file was not changed.') if name else {}))
     if name and c.get('folder'):reach(c,[c.req['folder']],False,go,'Save the project',f'{c.who} wants to save a copy as “{name}”.')
     else:c.live.confirm(c,'Save the project',f'{c.who} wants to save “{name or e.path.stem}”.',go)
     return LATER
@@ -208,7 +279,7 @@ def checkpoint(c):
 # Media ---------------------------------------------------------------------------
 def media_row(e,k,full=False):
     m=e.p['media'][k];out=dict(id=k,name=services.name_of(m),kind=m['kind'],frames=m['frames'],seconds=round(m['frames']/rate(e.p),3) if m['kind']!='image' else None,audio=m['audio'])
-    for f in ('width','height','rate','codec','bin','alpha'):
+    for f in ('width','height','rate','variable','codec','bin','alpha','rotation','sounds'):
         if f in m:out[f]=m[f]
     if m.get('linked'):out['linked']={f:m['linked'][f] for f in ('version','fps','missing','markers')}
     if full:
@@ -217,6 +288,18 @@ def media_row(e,k,full=False):
 @tool('media')
 def media(c):
     o=c.get('offset',0);return [dict(m,id=k,path=Path(m['path']).name) for k,m in list(c.e.p['media'].items())[o:o+50]]
+def own(c):
+    """The result of a job an agent started is its own change. It does not make the agent's view of the timeline old."""
+    def done(job):
+        if job.state=='finished' and c.live.seen.get(c.client)==c.live.revision-1:c.saw()
+    return done
+def refusal(b):
+    """A file that did not come in, or came in without its sound, with the ways on."""
+    from engine import diagnose
+    out=dict(name=b[0],reason=b[1]);path=getattr(b,'path',None)
+    if path and Path(path).is_file():
+        d=diagnose.facts(path);out|=dict(path=path,imported=getattr(b,'kept',False),code=d.get('code'),usable=d['usable'],ways={w:diagnose.WAYS[w] for w in d['ways']})
+    return out
 @tool('import','edit')
 def import_(c):
     e=c.e;given=c.req['paths']
@@ -242,20 +325,20 @@ def import_(c):
             c.writes()
             if c.e is not e or rate(e.p)!=fps:raise ValueError('Project changed during import.')
             good,bad=r;silent=[m for m in good if audio and not m['audio']];good=[m for m in good if m not in silent];bad=bad+[(Path(m['path']).name,'This file has no sound.') for m in silent]
-            was=c.live.seen.get(c.client)==c.live.revision;c.live.who=c.who;ids=e.imported(good,[],None,fps,audio,bin_,'MCP');rows=[media_row(e,k) for k in ids];clips=[]
+            was=c.live.seen.get(c.client)==c.live.revision;c.live.who=c.who;ids=e.imported(good,[],None,fps,audio,bin_,'MCP');rows=[media_row(e,k) for k in ids];clips=[];why=None
             if ids and place:
-                spot=place if isinstance(place,dict) else {};old={v['id'] for v in e.p['clips']};e.place(ids,spot.get('track'),spot.get('at',end(e.p)),'MCP');clips=[dict(id=v['id'],track=v['track'],at=v['at'],length=v['length']) for v in e.p['clips'] if v['id'] not in old]
+                spot=place if isinstance(place,dict) else {};old={v['id'] for v in e.p['clips']};why=e.place(ids,spot.get('track'),spot.get('at',end(e.p)),'MCP',part=spot.get('part'));clips=[dict(id=v['id'],track=v['track'],at=v['at'],length=v['length']) for v in e.p['clips'] if v['id'] not in old]
             if was:c.saw()
             if known:
                 from fields import Font
                 Font.refresh()
-            c.ok((dict(fonts=known) if known else {})|dict(imported=rows[:60],count=len(rows),clips=clips[:60],failed=[dict(name=n,reason=w) for n,w in bad][:30],revision=c.live.revision))
+            c.ok((dict(fonts=known) if known else {})|dict(imported=rows[:60],count=len(rows),clips=clips[:60],failed=[refusal(b) for b in bad][:30],**({'not_placed':why,'note':'The media is in the library, but nothing was put on the timeline.'} if why else {}),revision=c.live.revision))
         root=e.path.parent;made=[];known=[]
         def undo(exc):
             for f in made:f.unlink(missing_ok=True)
             c.fail(exc)
         def gather():
-            good,bad=e.gather(paths,fps)
+            good,bad=e.gather(paths,fps,audio)
             from engine import fonts
             for n in letters:
                 try:known.append(fonts.add(n))
@@ -278,6 +361,28 @@ def manage(c):
     if action=='inspect':
         if len(keys)!=len(ids) or not keys:raise ValueError('Unknown media ID. Use list_media.')
         return [media_row(e,k,c.live.full) for k in keys[:20]]
+    if action=='diagnose':
+        given=c.get('value',[]);given=[given] if isinstance(given,str) else given;paths=[e.p['media'][k]['path'] for k in keys]+[str(f) for f in given]
+        if not 1<=len(paths)<=10:raise ValueError('Diagnose 1–10 media IDs, or file paths as value.')
+        from engine import diagnose
+        for f in given:local_media(f)
+        def look():
+            out=[]
+            for f in paths:d=diagnose.facts(f);out.append(d|dict(ways={w:diagnose.WAYS[w] for w in d['ways']},report=diagnose.text(d)))
+            return out
+        def go():e.background(look,c.later(c.ok),failed=c.fail)
+        reach(c,[str(f) for f in given],True,go,'Read media files',f'{c.who} wants to read details of {len(given)} file(s).') if given else go()
+        return LATER
+    if action=='convert':
+        from engine import convert
+        c.writes();path=e.p['media'][keys[0]]['path'] if keys else str(c.req['value']);kind=c.get('kind','lossless');local_media(path)
+        if kind not in convert.KINDS:raise ValueError('kind is '+' or '.join(convert.KINDS)+'.')
+        exe=convert.program(e.settings.value('ffmpeg021') or None) or convert.program()
+        if not exe:raise Problem('No ffmpeg.exe was found on this computer. HoshiFrame Studio does not include or download one. The user can convert the file with another program, or choose an ffmpeg.exe in the window that appears after a refused import.','no_converter','unsupported')
+        def go():
+            job=services.start_convert(e,path,kind,exe,c.who,own(c));jobs().wait(job,min(25,float(c.get('wait',0))),c.later(c.ok))
+        # It starts a program of the user, so a person agrees each time, also with Full Editing Access.
+        c.live.confirm(c,'Convert a copy',f'{c.who} wants to convert a copy of “{Path(path).name}” with your FFmpeg. The original stays as it is.',go,force=True,more=convert.KINDS[kind][0]+': '+convert.KINDS[kind][2]+'\n'+exe);return LATER
     if action=='duplicates':
         p=e.p;e.background(lambda:services.duplicates(p),c.later(lambda g:c.ok([[media_row(e,k) for k in v] for v in g[:20] if all(k in e.p['media'] for k in v)])),failed=c.fail);return LATER
     if action=='link_state':
@@ -368,9 +473,9 @@ def manage(c):
         reach(c,[path],True,go,'Relink media',f'{c.who} wants to connect a library entry to {Path(path).name}.');return LATER
     if action in ('proxy','extract_audio'):
         def go():
-            job=services.start_proxy(e,keys[0],c.get('width',1280),c.who) if action=='proxy' else services.start_extract(e,keys[0],c.who);jobs().wait(job,min(25,float(c.get('wait',0))),c.later(c.ok))
+            job=services.start_proxy(e,keys[0],c.get('width',1280),c.who) if action=='proxy' else services.start_extract(e,keys[0],c.who,own(c),track=c.get('track',1),under=c.get('clip'));jobs().wait(job,min(25,float(c.get('wait',0))),c.later(c.ok))
         c.live.confirm(c,'Create a media file',f'{c.who} wants to '+('build a preview proxy.' if action=='proxy' else 'write the sound of one file into the project folder.'),go);return LATER
-    raise ValueError('Use inspect, link, link_state, refresh_link, link_version, link_markers, duplicates, merge_duplicates, rename, bin, relink, find_missing, proxy, separate_audio, extract_audio or remove.')
+    raise ValueError('Use inspect, diagnose, convert, link, link_state, refresh_link, link_version, link_markers, duplicates, merge_duplicates, rename, bin, relink, find_missing, proxy, separate_audio, extract_audio or remove.')
 # Timeline --------------------------------------------------------------------------
 @tool('timeline')
 @seen

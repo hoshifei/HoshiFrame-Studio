@@ -1,10 +1,22 @@
 ; Installer of HoshiFrame Studio. Built by tools/release.py from a finished portable folder.
-;   ISCC /DVersion=0.2.0 /DSource=<portable folder> /O<output folder> packaging\HoshiFrame.iss
+;   ISCC /DVersion=0.2.1 /DSource=<portable folder> /O<output folder> packaging\HoshiFrame.iss
 ; Unattended: Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/DIR="..."] [/TASKS="fileassoc,desktopicon,addtopath"] [/LOG="..."]
-#define Name "HoshiFrame Studio"
+; tests.upgrade builds a copy with a name and ID of its own, so that it never touches a real installation.
+#ifndef Name
+  #define Name "HoshiFrame Studio"
+#endif
+#ifndef Id
+  #define Id "{7D0C6E0B-5C0E-4C39-9E63-3B2B0B9B7A51}"
+#endif
+#ifndef Pack
+  #define Pack "lzma2/max"
+#endif
+#ifndef SetupName
+  #define SetupName "HoshiFrame-Studio-" + Version + "-Windows-x64-Setup"
+#endif
 #define Exe "HoshiFrame Studio.exe"
 [Setup]
-AppId={{7D0C6E0B-5C0E-4C39-9E63-3B2B0B9B7A51}
+AppId={{#Id}
 AppName={#Name}
 AppVersion={#Version}
 AppVerName={#Name} {#Version} Public Alpha
@@ -29,8 +41,8 @@ InfoBeforeFile=BEFORE.txt
 SetupIconFile=..\HoshiFrame.ico
 UninstallDisplayIcon={app}\{#Exe}
 UninstallDisplayName={#Name}
-OutputBaseFilename=HoshiFrame-Studio-{#Version}-Windows-x64-Setup
-Compression=lzma2/max
+OutputBaseFilename={#SetupName}
+Compression={#Pack}
 SolidCompression=yes
 LZMANumBlockThreads=2
 WizardStyle=modern dark
@@ -65,6 +77,56 @@ Root: HKA; Subkey: "Software\Classes\HoshiFrame.Project\shell\open\command"; Val
 [Run]
 Filename: "{app}\{#Exe}"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
 [Code]
+{ Codex and Claude keep the small connection program (agent.py) running, also while the editor is closed. It holds files of
+  the old version, so replacing them would stop halfway. It keeps no work of its own. Only programs of this folder that run
+  agent.py are closed. The client starts it again after its own restart. }
+procedure CloseConnections;
+var Locator, Service, List, Item: Variant; I: Integer; Exe, Path, Line: String;
+begin
+  Exe := Lowercase(ExpandConstant('{app}\runtime\python.exe'));
+  if not FileExists(Exe) then Exit;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\cimv2');
+    List := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''python.exe''');
+    for I := 0 to List.Count - 1 do begin
+      Item := List.ItemIndex(I);
+      if VarIsNull(Item.ExecutablePath) or VarIsNull(Item.CommandLine) then Continue;
+      Path := Item.ExecutablePath; Line := Item.CommandLine;
+      if (Lowercase(Path) = Exe) and (Pos('agent.py', Lowercase(Line)) > 0) then begin
+        Log('Closing the connection program of ' + Path);
+        Item.Terminate(0);
+      end;
+    end;
+    Sleep(700);
+  except
+    Log('Connection programs could not be listed: ' + GetExceptionMessage);
+  end;
+end;
+{ Stop before anything is deleted when another program still runs from the old version. }
+function Busy: Boolean;
+var Exe: String; F: TFileStream;
+begin
+  Exe := ExpandConstant('{app}\runtime\python.exe'); Result := False;
+  if not FileExists(Exe) then Exit;
+  try
+    F := TFileStream.Create(Exe, fmOpenReadWrite or fmShareExclusive);
+    F.Free;
+  except
+    Result := True;
+  end;
+end;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  CloseConnections;
+  if Busy then Result := 'A program still uses the old version of {#Name}. Close Codex, Claude and other programs that are connected to it, then start Setup again. Nothing was changed.';
+end;
+function InitializeUninstall: Boolean;
+begin
+  CloseConnections;
+  Result := True;
+end;
 function OlderCopy: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\package.json')) and FileExists(ExpandConstant('{app}\{#Exe}'));

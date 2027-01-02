@@ -1,3 +1,20 @@
+# v0.2.1 • Imports and agent connections
+**Fixed: recordings that arrived as sound only.** A video dropped on a sound track or below the tracks lost its picture without a word. It keeps it now, linked and in step. Alt while dropping takes only the sound.
+
+**Fixed: registration of agents.** One registration works for all allowed projects, after restarts, for copies, Save As and renaming. Access to one project is enough. Agents stay with their project until they choose another one.
+
+**Fixed: memory.** A closed project gives its memory back, and Python's garbage collector runs only on the interface thread.
+
+**Fixed: smaller things.** Projects made from recordings with a varying frame rate get the nominal rate. The start of sound and picture inside a file is respected. Cover pictures are not videos. Long GIFs play.
+
+**File details, clear refusals, conversion.** What a file contains, what can be read, why not, and ways on, with a report to share. A copy can be converted with your own FFmpeg.
+
+**Sound tracks.** Further tracks of a recording can be added in step with the clip.
+
+**Setup.** An update also works while Codex or Claude is open. It closes the small connection program of the old version first, and stops before any change when another program uses the files.
+
+**Agents.** 56 tools: new are `duplicate_project` and `select_project`. Errors have a code, a kind and a next step. The status explains the access.
+
 # v0.2.0 • Public alpha
 The first version that is prepared for the public.
 

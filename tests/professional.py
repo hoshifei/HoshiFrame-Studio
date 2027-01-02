@@ -1,12 +1,13 @@
 """A two minute edit as a person would make it: source ranges, blade, ripple, narration, ducking, fades, transitions, copied looks, captions.
 The finished file is decoded, and its pictures and its sound are measured. A folder argument keeps the file."""
-from tests.clips import aac,h264
+from tests.clips import aac,h264,worker
 import os,sys,tempfile,threading,time
 from pathlib import Path
 from fractions import Fraction
 os.environ.setdefault('QT_QPA_FONTDIR','C:/Windows/Fonts')
 import numpy as np,av
 FPS=30;RATE=48000
+@worker
 def film(path,color,seconds,hz):
     """Every picture carries its own number as eight black or white fields, so a wrong frame can be recognised."""
     with av.open(str(path),'w') as f:

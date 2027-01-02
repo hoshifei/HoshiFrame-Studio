@@ -7,7 +7,8 @@ import av
 from av.video.reformatter import Colorspace
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
-from .formats import codec_of,unreadable
+from .formats import codec_of,unreadable,undecodable,unfinished
+from . import streams as S
 from .dsp import block_for
 from .grading import grade
 from .masks import apply as masked
@@ -80,47 +81,64 @@ def to_video(im):
     tag(frame,*im.size)
     return frame
 
-def probe(file,fps):
+def still_gif(path):
+    try:
+        with Image.open(path) as im:return getattr(im,'n_frames',1)==1
+    except OSError:return False
+def probe(file,fps,picture=True):
+    """A library entry for a file. picture=False is a person's choice to use only its sound."""
     path=Path(file).resolve(strict=True)
     if str(path).startswith('\\\\'):path=Path(file).absolute() # Keep the letter of a mapped drive.
     ext=path.suffix.lower()
     if ext not in MEDIA:raise ValueError('This file type is not supported: '+(ext or path.name))
     if not path.is_file():raise ValueError('Choose a file, not a folder.')
     if str(path).startswith('\\\\'):raise ValueError('Network paths are not supported. Map the folder to a drive letter first.')
-    if ext in ('.jpg','.jpeg','.png','.bmp','.webp'):
+    if ext in ('.jpg','.jpeg','.png','.bmp','.webp') or ext=='.gif' and still_gif(path):
         with Image.open(path) as im: im.verify()
         with Image.open(path) as im:
             w,h=im.size
             if im.getexif().get(274,1) in (5,6,7,8):w,h=h,w
         return dict(path=str(path),frames=round(5*fps),kind='image',audio=False,width=w,height=h)
-    with av.open(str(path),options={'protocol_whitelist':'file'}) as src:
-        audio=bool(src.streams.audio);mute=''
-        if audio and src.streams.audio[0].codec_context is None:audio=False;mute=unreadable(src.streams.audio[0],path)
-        video=bool(src.streams.video) and ext not in ('.mp3','.m4a','.wav','.flac','.aac','.ogg')
-        if mute and not video:raise ValueError(mute)
-        if not (video or audio) or not src.duration: raise ValueError('No playable video or audio was found in this file.')
-        duration=src.duration/av.time_base
+    try:src=S.opened(path)
+    except av.error.InvalidDataError as exc:raise ValueError(unfinished(path) or 'This file is damaged, or it is not a video or sound file.') from exc
+    with src:
+        heard=S.sounds(src);v=S.video(src) if picture and ext not in SOUND_FILES else None;mute='';audio=bool(heard)
+        if audio and heard[0].codec_context is None:audio=False;mute=unreadable(heard[0],path)
+        if mute and not v:raise ValueError(mute)
+        if not v and not audio:raise ValueError('No playable video or audio was found in this file.')
         extra={'unheard':mute} if mute else {}
-        if video:
-            v=src.streams.video[0]
-            if v.duration:duration=float(v.duration*v.time_base)
-            if v.codec_context is None:raise ValueError(unreadable(v,path))
-            try:first=next(src.decode(v),None)
-            except av.error.DecoderNotFoundError as exc:raise ValueError(unreadable(v,path)) from exc
-            if first is None:raise ValueError('The video stream could not be decoded.')
-            w,h=map(round,shown_size(first,v))
-            extra=dict(width=w,height=h,rate=float(v.average_rate or fps),codec=codec_of(v))
-            if turned(first):extra['rotation']=turned(first)
-            if see_through(first):extra['alpha']=True # Entries without this key keep their opaque look from earlier versions.
-        return dict(**extra,path=str(path),frames=max(1,round(duration*fps)),
-                    kind='video' if video else 'audio',audio=audio)
+        if v:
+            # A video that cannot be shown is an error with its reason. It never becomes a sound file without a word.
+            first=first_picture(src,v,path);w,h=map(round,shown_size(first,v));turn=turned(first);clear=see_through(first)
+            extra|=dict(width=w,height=h,rate=S.pace(v) or float(fps),codec=codec_of(v))
+            if S.variable(v):extra['variable']=True
+            if turn:extra['rotation']=turn
+            if clear:extra['alpha']=True # Entries without this key keep their opaque look from earlier versions.
+        else:
+            try:sample=next(src.decode(heard[0]),None)
+            except av.error.FFmpegError as exc:raise ValueError(undecodable(heard[0],path,exc)) from exc
+            if sample is None:raise ValueError('The sound of this file is empty or damaged.')
+        if len(heard)>1:extra['sounds']=len(heard)
+        main=v or heard[0];seconds=S.length(src,main) if main.duration or src.duration else None
+    if seconds is None:
+        with S.opened(path) as again:seconds=S.length(again,S.video(again) if v else S.sound(again))
+    if seconds<=0 and not v:raise ValueError('No playable video or audio was found in this file.')
+    return dict(**extra,path=str(path),frames=max(1,round(seconds*fps)),kind='video' if v else 'audio',audio=audio)
+SOUND_FILES=('.mp3','.m4a','.wav','.flac','.aac','.ogg','.opus','.aif','.aiff')
+def first_picture(src,v,path):
+    if v.codec_context is None:raise ValueError(unreadable(v,path))
+    try:first=next(src.decode(v),None)
+    except av.error.DecoderNotFoundError as exc:raise ValueError(unreadable(v,path)) from exc
+    except av.error.FFmpegError as exc:raise ValueError(undecodable(v,path,exc)) from exc
+    if first is None:raise ValueError(undecodable(v,path))
+    return first
 
 class Decoder:
     def __init__(self,path,device=None):
         from av.codec.hwaccel import HWAccel
-        self.src=av.open(path,options={'protocol_whitelist':'file'});self.v=self.src.streams.video[0];self.windows=self.v.codec_context is not None and self.v.codec_context.name.endswith('_mf')
+        self.path=path;self.src=S.opened(path);self.v=S.video(self.src);self.windows=self.v.codec_context is not None and self.v.codec_context.name.endswith('_mf')
         if device and self.windows:self.v.codec_context.options={'hw':'1'} # The decoder of Windows chooses the graphics card itself.
-        elif device:self.src.close();self.src=av.open(path,options={'protocol_whitelist':'file'},hwaccel=HWAccel(device,allow_software_fallback=False));self.v=self.src.streams.video[0]
+        elif device:self.src.close();self.src=S.opened(path,hwaccel=HWAccel(device,allow_software_fallback=False));self.v=S.video(self.src)
         if not device:
             self.v.thread_type='AUTO'
             if limits.threads:self.v.codec_context.thread_count=limits.threads
@@ -128,9 +146,7 @@ class Decoder:
     def frame(self,t):
         v=self.v
         if t<self.last or t-self.last>1:
-            self.src.seek(int(t/v.time_base)+(v.start_time or 0),stream=v)
-            self.frames=self.src.decode(v)
-            self.current=self.next=next(self.frames,None)
+            self.jump(t)
             if self.current is None:
                 self.last=-10
                 raise ValueError(f'No picture could be decoded near {t:.2f} seconds.')
@@ -139,25 +155,34 @@ class Decoder:
             self.next=next(self.frames,None)
         self.last=t
         return self.current
+    def jump(self,t):
+        """Go to a time. A few containers, such as GIF, cannot search. They are read again from the start."""
+        v=self.v;want=int(t/v.time_base)+(v.start_time or 0)
+        try:
+            self.src.seek(want,stream=v);self.frames=self.src.decode(v);self.current=self.next=next(self.frames,None)
+            if self.current is None or self.current.pts is None or self.current.pts<=want or t<=0:return
+        except (av.error.PermissionError,av.error.OSError):pass
+        if not self.short():return
+        self.src.close();self.src=S.opened(self.path);self.v=S.video(self.src);self.v.thread_type='AUTO';self.frames=self.src.decode(self.v);self.current=self.next=next(self.frames,None)
+    def short(self):return 'gif' in self.src.format.name
     def __del__(self):
         if hasattr(self,'src'): self.src.close()
 
 @lru_cache(12)
 def audio_block(path,block):
     data=np.zeros((RATE*2,2),np.float32)
-    with av.open(path,options={'protocol_whitelist':'file'}) as src:
-        stream=src.streams.audio[0]
-        origin=stream.start_time or 0
-        if block: src.seek(int((block*2-.25)/stream.time_base)+origin,stream=stream)
+    with S.opened(path) as src:
+        stream=S.sound(src);origin=S.zero(src,stream)
+        if block: src.seek(int((block*2-.25+origin)/stream.time_base),stream=stream)
         conv=av.AudioResampler(format='fltp',layout='stereo',rate=RATE)
         def copy(frame):
-            pos=round((frame.time-float(origin*stream.time_base)-block*2)*RATE)
+            pos=round((frame.time-origin-block*2)*RATE)
             a=max(0,pos)
             b=min(len(data),pos+frame.samples)
             if b>a: data[a:b]=frame.to_ndarray().T[a-pos:b-pos]
         for frame in src.decode(stream):
             for out in conv.resample(frame): copy(out)
-            if frame.time-float(origin*stream.time_base)>block*2+2.05: break
+            if frame.time-origin>block*2+2.05: break
         for out in conv.resample(None): copy(out)
     return data
 
@@ -237,7 +262,7 @@ def animated(c,x):
 @lru_cache(256)
 def by_windows(path):
     try:
-        with av.open(path,options={'protocol_whitelist':'file'}) as f:return f.streams.video[0].codec_context.name.endswith('_mf')
+        with S.opened(path) as f:return S.video(f).codec_context.name.endswith('_mf')
     except Exception:return False
 
 class PreviewDecoder:

@@ -37,30 +37,28 @@ def ask(tool,**kwargs):
     except Exception as exc:
         print(repr(exc),file=sys.stderr)
         raise
-registered=sys.argv[2] if len(sys.argv)==3 and sys.argv[1]=='--project' else None
+registered=sys.argv[2] if len(sys.argv) in (3,4) and sys.argv[1]=='--project' else None
+only=sys.argv[3:]==['--only'] # Bound to this project for good. Chosen by the user when registering.
+target=registered if registered!=STUDIO else None # The project this agent works in. It changes only when the agent asks for it.
 def lookup():
     """Present session keys, best first. They change when the application restarts, so they are read again after a failure.
-    A registration for one project also works while another project is open, but only when the user allowed agents in all projects."""
+    With several windows the one with the project of this agent comes first. The address of the application is always tried."""
     if not registered:return [os.environ['HOSHI_SESSION']]
     out=[]
-    for name in dict.fromkeys((registered,STUDIO)):
+    for name in dict.fromkeys(n for n in (target,registered,STUDIO) if n):
         try:out.append(discover(name))
-        except FileNotFoundError:pass
+        except Exception:pass
     return list(dict.fromkeys(out))
-def published(name):
-    try:discover(name);return True
-    except Exception:return False
+def failure(text,code,kind,retry,recover):return ToolError(text+'\n'+json.dumps(dict(code=code,kind=kind,retry=retry,recover=recover)))
 def offline():
     """Say what is really wrong, so nobody has to guess."""
     from engine.version import VERSION
-    v=presence()
-    if not v:return OFFLINE
-    if v.get('access')=='Off':why='HoshiFrame Studio is running, but agents are not allowed. The user can turn on the local MCP server in Agent → Assistant Settings.'
-    elif registered and registered!=STUDIO and v.get('project')!=registered:why='HoshiFrame Studio is running with another project, and this registration is for one project only. The user can open that project, or choose “Always for all projects” in Agent → Assistant Settings → MCP Permissions. The registration can stay as it is.'
-    elif registered==STUDIO and not published(STUDIO):why='HoshiFrame Studio is running, but agents are allowed for its open project only, and this registration is for all projects. The user can choose “Always for all projects” in Agent → Assistant Settings → MCP Permissions.'
-    else:why='HoshiFrame Studio is running but did not answer. It may be busy. Try again shortly.'
-    if v.get('version')!=VERSION:why+=f' The window is version {v.get("version")}, this connection is {VERSION}. Save and restart HoshiFrame Studio.'
-    return why+' This connection continues by itself afterwards.'
+    v=presence();after=' This connection continues by itself afterwards. Do not restart or register it again.'
+    if not v:return failure(OFFLINE,'not_running','temporary',True,'Ask the user to start HoshiFrame Studio, then repeat the request.')
+    old=f' The window is version {v.get("version")}, this connection is {VERSION}. Save and restart HoshiFrame Studio, then restart the MCP server in the client.' if v.get('version')!=VERSION else ''
+    if v.get('access')=='Off':return failure('HoshiFrame Studio is running, but agents are not allowed. The user can turn on the local MCP server in Agent → Assistant Settings. Access to the open project is enough.'+old+after,'access_off','permission',False,'Ask the user to turn on access.')
+    if old:return failure('HoshiFrame Studio and this connection have different versions.'+old,'version_mismatch','temporary',False,'Ask the user to restart both.')
+    return failure('HoshiFrame Studio is running but did not answer. It may be busy. Try again shortly.'+after,'no_answer','temporary',True,'Repeat the request after a short wait.')
 class Busy(Exception):pass
 def problem(result):
     text=result['error']
@@ -78,27 +76,27 @@ def once(use,body):
     except (OSError,EOFError,AuthenticationError) as exc:print('Connection: '+repr(exc),file=sys.stderr);return None,sent
 def send(tool,patience=8,**kwargs):
     """Ask the application. Finds a renewed session and repeats safely: a request carries an ID and never runs twice."""
-    global key
-    body=json.dumps(dict(tool=tool,client=client_id,agent=agent_name,rid=secrets.token_hex(6),**kwargs)).encode();stop=time.monotonic()+patience;left=None
+    global key,target
+    body=json.dumps(dict(tool=tool,client=client_id,agent=agent_name,rid=secrets.token_hex(6),**given(aimed=target),**({'only':True,'registered':registered} if only else {}),**kwargs)).encode();stop=time.monotonic()+patience;left=None
     while True:
         try:keys=[key] if key else lookup()
-        except (OSError,KeyError):keys=[]
+        except KeyError:keys=[]
         except Exception as exc:print(repr(exc),file=sys.stderr);keys=[]
         for now in keys:
-            if left and now!=left:raise ToolError('The application restarted while this request was running. It may or may not have been applied. Call project_context and check before you repeat it.')
+            if left and now!=left:raise failure('The application restarted while this request was running. It may or may not have been applied. Call project_context and check before you repeat it.','unknown_outcome','conflict',False,'project_context')
             try:result,sent=once(now,body)
-            except Busy:raise ToolError('The application is busy. The request may still finish. Check project_context before you repeat it.') from None
+            except Busy:raise failure('The application is busy. The request may still finish. Check project_context before you repeat it.','busy','temporary',False,'project_context') from None
             if result is not None:
                 if result.get('error')=='Access revoked':key=None
                 else:
-                    key=now
+                    key=now;target=result.get('aimed') or target
                     if 'error' in result:raise problem(result)
                     if not started.is_set():started.set();threading.Thread(target=heartbeat,daemon=True).start()
                     return result['data']
             elif sent:left=now
             key=None
             if left:break
-        if time.monotonic()>=stop:raise ToolError(offline())
+        if time.monotonic()>=stop:raise offline()
         time.sleep(.25)
 
 def heartbeat():
@@ -123,7 +121,7 @@ def get_application_status()->dict:
     """Open project, size, fps, playhead, access level, revision and running jobs. Start here."""
     from engine.version import VERSION
     data=ask('status')
-    if registered and registered!=STUDIO:data['registration']=dict(project=registered,open=data.get('project')==registered)
+    if registered and registered!=STUDIO:data['registration']=dict(project=registered,open=data.get('project')==registered,only=only,**({} if only else {'note':'An older registration for one project. It works for every project. Use select_project to choose.'}))
     data.update(bridge_version=VERSION,tool_count=len(server._tool_manager.list_tools()))
     if data.get('update_pending') or data.get('version')!=VERSION:
         data['recovery']='Save and restart Studio, then reconnect the MCP server in your client. Restart the client if tools remain stale.'
@@ -305,6 +303,16 @@ def create_project(name:str,preset:str|None=None,width:int|None=None,height:int|
     return ask('create',name=name,fps=fps,live_agents=live_agents,record=record_session,task=task,unsaved=unsaved,**given(preset=preset,width=width,height=height,folder=folder))
 
 @server.tool()
+def select_project(project:str,unsaved:str='',recover:bool|None=None)->dict:
+    """Choose the project this connection works in, by ID or name. Needed after the error other_project, or when several projects are in use. Opens it when it is not open. Your edits never move to another project by themselves: if the user opens a different one, you get other_project until you select it."""
+    return ask('select',project=project,unsaved=unsaved,**given(recover=recover))
+
+@server.tool()
+def duplicate_project(name:str='',folder:str|None=None,open:bool=True)->dict:
+    """Make a working copy in a folder of its own and continue in it. The original file is not changed. Returns the new project ID, path, folder and revision, and the original's ID. It is allowed like the original, without any setup. open=false only writes the copy, then select_project chooses it. Media stays where it is and is shared. To take all files along use save_project collect."""
+    return ask('duplicate',name=name,open=open,**given(folder=folder))
+
+@server.tool()
 def open_project(project:str,unsaved:str='',recover:bool|None=None)->dict:
     """Open a project by ID or name from list_projects. This connection moves along. unsaved=save or discard handles the open project."""
     return ask('open',project=project,unsaved=unsaved,**given(recover=recover))
@@ -326,13 +334,13 @@ def project_checkpoints(action:str='list',label:str='',id:str|None=None)->dict:
 
 @server.tool()
 def import_media(paths:list[str],audio_only:bool=False,bin:str='',place:dict|bool=False,copy:bool=False)->dict:
-    """Import local files (also TTF/OTF fonts, the answer has the name to use) or the direct media children of folders. copy=true consolidates validated media into the project. Use manage_media link for numbered sequences. audio_only uses just the sound of a video, nothing is converted. place=true appends to the timeline, or {track,at}. Damaged files are reported one by one."""
+    """Import local files (also TTF/OTF fonts, the answer has the name to use) or the direct media children of folders. copy=true consolidates validated media into the project. Use manage_media link for numbered sequences. audio_only uses just the sound of a video, nothing is converted. place=true appends to the timeline, or {track,at}. A video always keeps its picture and its linked sound, also with a sound track as track. Only part='audio' in place or audio_only leaves the picture out. Files that cannot be read are listed in failed with code, usable and ways."""
     return ask('import',paths=paths,audio_only=audio_only,bin=bin,place=place,copy=copy)
 
 @server.tool()
-def manage_media(action:str,ids:list[str]=[],value:str|list[str]|None=None,clip:str|None=None,with_clips:bool=False,width:int=1280,wait:float=0,fps:float|None=None)->dict:
-    """inspect (ids) | rename or bin (ids, value) | relink (ids, value=path) | find_missing (value=folder, relinks every missing file found there by name, type and length) | duplicates | merge_duplicates | model (value=OBJ or embedded GLB/glTF path, inserts a five-second Model layer at playhead) | links (value=list of up to 16 render paths, returns job snapshots) | link (value=rendered video, sequence picture or folder, fps) copies a render, for example from Blender, as a numbered version with transparency | link_state | refresh_link (ids) | link_version (ids, value=number) | link_markers (clip) | proxy or extract_audio (ids, wait up to 25 s, returns a job) | separate_audio (clip) | remove (ids, with_clips). Files on disk are never deleted."""
-    return flat(ask('manage_media',action=action,ids=ids,with_clips=with_clips,width=width,wait=wait,**given(value=value,clip=clip,fps=fps)))
+def manage_media(action:str,ids:list[str]=[],value:str|list[str]|None=None,clip:str|None=None,with_clips:bool=False,width:int=1280,wait:float=0,fps:float|None=None,track:int|None=None,kind:str|None=None)->dict:
+    """inspect (ids) | rename or bin (ids, value) | relink (ids, value=path) | find_missing (value=folder, relinks every missing file found there by name, type and length) | duplicates | merge_duplicates | diagnose (ids, or value=up to 10 file paths: streams, codecs, frame rate, pixel format, what decodes, why not and ways on, with a report to share) | convert (ids or value=path, kind lossless or h264: a readable copy made with the user's own FFmpeg, the user is asked each time) | model (value=OBJ or embedded GLB/glTF path, inserts a five-second Model layer at playhead) | links (value=list of up to 16 render paths, returns job snapshots) | link (value=rendered video, sequence picture or folder, fps) copies a render, for example from Blender, as a numbered version with transparency | link_state | refresh_link (ids) | link_version (ids, value=number) | link_markers (clip) | proxy (ids) or extract_audio (ids, track=2 for the second sound track of a recording, clip=places it in step under that clip), wait up to 25 s, returns a job | separate_audio (clip) | remove (ids, with_clips). Files on disk are never deleted."""
+    return flat(ask('manage_media',action=action,ids=ids,with_clips=with_clips,width=width,wait=wait,**given(value=value,clip=clip,fps=fps,track=track,kind=kind)))
 
 @server.tool()
 def inspect_items(ids:list[str],fields:list[str]|None=None)->list[dict]:

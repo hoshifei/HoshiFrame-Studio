@@ -79,9 +79,9 @@ class MediaBrowser(QWidget):
     def detail(self,m):
         parts=[]
         if m.get('width'):parts.append(f"{m['width']} × {m['height']}")
-        if m.get('rate') and m['kind']=='video':parts.append(f"{m['rate']:.4g} fps")
+        if m.get('rate') and m['kind']=='video':parts.append(f"{m['rate']:.4g} fps"+(' (varies)' if m.get('variable') else ''))
         if m.get('codec'):parts.append(m['codec'].upper())
-        parts.append('Audio' if m['kind']=='audio' else 'Sound' if m['audio'] else 'Image' if m['kind']=='image' else 'No sound')
+        parts.append('Audio' if m['kind']=='audio' else (f"{m['sounds']} sound tracks" if m.get('sounds',1)>1 else 'Sound') if m['audio'] else 'Image' if m['kind']=='image' else 'No sound')
         return '  •  '.join(parts)
     def key(self,m):
         seconds=m['frames']/rate(self.e.p)
@@ -197,7 +197,7 @@ class MediaBrowser(QWidget):
         m=self.e.p['media'][k];f=Path(m['path']);there=f.is_file();rows=[('Name',services.name_of(m)),('File',str(f)),*([('Linked render',f"{m['linked']['path']}\nVersion {m['linked']['version']}"+(f"\nfrom {m['linked']['source']}" if m['linked'].get('source') else ''))] if m.get('linked') else []),*([('Transparency','Yes')] if m.get('alpha') else []),('State','Found' if there else 'Missing. Choose Relink.'),('Type',m['kind'].capitalize()),('Length',tc(m['frames'],self.e.p['fps'])+f"   ({m['frames']} frames)" if m['kind']!='image' else 'Still'),('Details',self.detail(m)),('Size on disk',f'{f.stat().st_size/1e6:.1f} MB' if there else '–'),('Bin',m.get('bin') or '–'),('Preview proxy','Ready' if m['path'] in self.e.proxies else 'None'),('Used by',f"{sum(c['media']==k for c in self.e.p['clips'])} clip(s) in this sequence")]
         d=QDialog(self);d.setWindowTitle('Media properties');form=QFormLayout(d);form.setContentsMargins(20,16,20,16)
         for name,value in rows:w=QLabel(value);w.setTextFormat(Qt.PlainText);w.setWordWrap(True);w.setMinimumWidth(330);w.setTextInteractionFlags(Qt.TextSelectableByMouse);form.addRow(name,w)
-        form.addRow(box(None,btn('Close',d.accept)));d.exec()
+        form.addRow(box(btn('File details and decoding…',lambda:Report(self.e,m['path'],d).open()),None,btn('Close',d.accept)));d.exec()
     def menu(self,pos):
         e=self.e;menu=QMenu(self);keys=self.chosen()
         menu.addAction('Import media…',e.files);menu.addAction('Import folder…',e.folder_dialog);menu.addAction('Import audio only…',lambda:e.files(True))
@@ -217,9 +217,12 @@ class MediaBrowser(QWidget):
                 menu.addAction('Show the render folder',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(m['linked']['path']) if Path(m['linked']['path']).is_dir() else Path(m['linked']['path']).parent))));menu.addSeparator()
             if m['kind']=='video':menu.addAction('Build preview proxy…',e.proxy)
             if m['audio']:
-                menu.addSeparator();menu.addAction('Add only the sound to the timeline',lambda:e.place(keys,'A1',e.f));menu.addAction('Analyze audio',lambda:e.analyze_audio(k));menu.addAction('Transcribe…',lambda:e.transcribe(k))
+                menu.addSeparator();menu.addAction('Add only the sound to the timeline',lambda:e.place(keys,'A1',e.f,part='audio'));menu.addAction('Analyze audio',lambda:e.analyze_audio(k));menu.addAction('Transcribe…',lambda:e.transcribe(k))
                 if m['kind']=='video':menu.addAction('Write the sound to a WAV file',lambda:services.start_extract(e,k))
-            menu.addSeparator();menu.addAction('Media properties…',lambda:self.properties(k));menu.addAction('Rename…',lambda:self.label(keys,'name'));menu.addAction('Move to bin…',lambda:self.label(keys,'bin'));menu.addAction('Relink…',e.relink);menu.addAction('Show in folder',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(m['path']).parent))))
+                if m.get('sounds',1)>1:
+                    more=menu.addMenu(f"Other sound tracks ({m['sounds']-1})");c=e.current();c=c if c and c['media']==k and not c.get('timing') else None
+                    for n in range(2,m['sounds']+1):more.addAction(f'Add sound track {n} '+('under the selected clip' if c else 'to the library'),lambda n=n:self.guard(lambda:services.start_extract(e,k,track=n,under=c and c['id'])))
+            menu.addSeparator();menu.addAction('Media properties…',lambda:self.properties(k));menu.addAction('File details and decoding…',lambda:Report(e,m['path']).open());menu.addAction('Rename…',lambda:self.label(keys,'name'));menu.addAction('Move to bin…',lambda:self.label(keys,'bin'));menu.addAction('Relink…',e.relink);menu.addAction('Show in folder',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(m['path']).parent))))
             menu.addAction('Remove from project',lambda:e.remove_media(keys))
         menu.exec(self.list.mapToGlobal(pos))
 
@@ -257,3 +260,61 @@ class TextPanel(QWidget):
         v=self.e.canvas.current();on=bool(v and v['kind']=='Text');self.fields.setEnabled(on)
         if self.text.toPlainText()!=(v['text'] if on else ''):self.text.setPlainText(v['text'] if on else '')
         if on:self.motion.setCurrentText(v['preset']);self.color.setStyleSheet('border-bottom:3px solid '+v['color'])
+
+class Report(QDialog):
+    """What a file contains and whether this computer can use it."""
+    def __init__(self,e,path,parent=None):
+        super().__init__(parent or e);self.e=e;self.path=str(path);self.data=None;self.setWindowTitle('File details');self.resize(620,500);l=QVBoxLayout(self)
+        self.view=QPlainTextEdit('Reading the file…');self.view.setReadOnly(True);self.view.setAccessibleName('File details');l.addWidget(self.view)
+        note=QLabel('The copied report holds no file name, folder or user name.');note.setObjectName('muted');note.setWordWrap(True);l.addWidget(note)
+        self.copy=btn('Copy report',self.take);self.copy.setEnabled(False);l.addWidget(box(self.copy,None,btn('Close',self.accept)))
+        from engine import diagnose
+        e.background(lambda:diagnose.facts(self.path),self.show_)
+    def show_(self,data):
+        from engine import diagnose
+        try:self.data=data;self.view.setPlainText(data['file']+'\n\n'+diagnose.text(data));self.copy.setEnabled(True)
+        except RuntimeError:pass # The window was closed.
+    def take(self):
+        from engine import diagnose
+        QApplication.clipboard().setText(diagnose.text(self.data));self.e.notify('Report copied.')
+
+class Refusal(QDialog):
+    """Files that were not imported, why, and what can be done. Nothing is imported in part without a choice."""
+    def __init__(self,e,text,lost,drop=None):
+        super().__init__(e);self.e=e;self.drop=drop;self.lost=lost;self.setWindowTitle('Not everything was imported');self.setAttribute(Qt.WA_DeleteOnClose);self.resize(600,300);l=QVBoxLayout(self)
+        words=QLabel(text);words.setTextFormat(Qt.PlainText);words.setWordWrap(True);words.setTextInteractionFlags(Qt.TextSelectableByMouse);l.addWidget(words,1)
+        self.which=QComboBox();self.which.addItems([b[0] for b in lost]);self.which.setAccessibleName('File');self.which.setVisible(len(lost)>1);l.addWidget(self.which)
+        self.sound=btn('Import only the sound',self.only_sound);self.convert=btn('Convert a copy…',self.make,'primary');self.details=btn('Details…',lambda:Report(e,self.path(),self).open())
+        l.addWidget(box(self.details,self.sound,None,self.convert,btn('Close',self.reject)));self.which.currentIndexChanged.connect(self.offer);self.offer()
+    def offer(self,_=None):self.sound.setEnabled('sound' in self.lost[max(0,self.which.currentIndex())].ways)
+    def path(self):return self.lost[max(0,self.which.currentIndex())].path
+    def only_sound(self):self.e.import_files([self.path()],self.drop,audio_only=True);self.accept()
+    def make(self):
+        d=Convert(self.e,self.path(),self.drop)
+        if d.exec():self.accept()
+
+class Convert(QDialog):
+    """Ask before anything is converted. The program is one the person already has."""
+    def __init__(self,e,path,drop=None):
+        from engine import convert
+        super().__init__(e);self.e=e;self.path=path;self.drop=drop;self.setWindowTitle('Convert a copy');self.resize(560,300);l=QVBoxLayout(self)
+        about=QLabel(f'“{Path(path).name}” stays as it is. A copy that HoshiFrame Studio can read is written to the folder “Converted” beside the project. The first two seconds are converted and checked before the rest.');about.setWordWrap(True);about.setTextFormat(Qt.PlainText);l.addWidget(about)
+        self.kind=QComboBox()
+        for k,(name,_,_) in convert.KINDS.items():self.kind.addItem(name,k)
+        self.note=QLabel();self.note.setWordWrap(True);self.kind.currentIndexChanged.connect(self.tell);l.addWidget(self.kind);l.addWidget(self.note)
+        self.exe=convert.program(e.settings.value('ffmpeg021') or None) or convert.program();self.where=QLabel();self.where.setWordWrap(True);self.where.setTextFormat(Qt.PlainText);l.addWidget(self.where);l.addStretch()
+        self.go=btn('Convert',self.start,'primary');l.addWidget(box(btn('Choose ffmpeg.exe…',self.choose),None,btn('Cancel',self.reject),self.go));self.tell()
+    def tell(self,_=None):
+        from engine import convert
+        self.note.setText(convert.KINDS[self.kind.currentData()][2]);self.go.setEnabled(bool(self.exe))
+        self.where.setText('Uses '+self.exe if self.exe else 'This needs the free program FFmpeg. HoshiFrame Studio does not include or download it. If you have it, choose its ffmpeg.exe. You can also convert the file with any other program and import the result.')
+    def choose(self):
+        from engine import convert
+        name=QFileDialog.getOpenFileName(self,'Choose ffmpeg.exe','','ffmpeg.exe (ffmpeg.exe)')[0]
+        if name:self.exe=convert.program(name);self.e.settings.setValue('ffmpeg021',self.exe or '');self.tell()
+    def start(self):
+        def done(job):
+            if not self.e.alive:return
+            if job.state=='finished' and job.result:self.e.notify('The converted copy is in the library.',6000)
+            else:self.e.notify('Conversion failed. '+(job.error or '') if job.state=='failed' else 'Conversion cancelled. No file was kept.',9000)
+        services.start_convert(self.e,self.path,self.kind.currentData(),self.exe,done=done,drop=self.drop);self.e.notify('The copy is made in the background. See the status at the bottom.');self.accept()

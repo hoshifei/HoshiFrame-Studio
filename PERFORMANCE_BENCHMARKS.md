@@ -1,3 +1,17 @@
+# Performance • v0.2.1
+Both packages in turns on the same laptop, 2027-01-02, two runs each. File: 1080p60 H.264 with a varying frame rate.
+
+| | 0.2.0 | 0.2.1 |
+|---|---|---|
+| Read the facts of a file | 129, 131 ms | 135, 124 ms |
+| Jump to a picture | 72, 72 ms | 77, 83 ms |
+| Read 240 pictures in a row | 440, 481 ms | 438, 480 ms |
+| Measure the waveform | 39, 38 ms | 37, 41 ms |
+| Draw one picture on the processor | 10.9, 10.9 ms | 10.7, 11.4 ms |
+| Memory after 8 changes of the project | grows with each one | stays the same |
+
+A jump takes about 5 to 10 ms longer. The rest is equal within the normal spread. Exports use the same encoders as 0.2.0.
+
 # Performance • v0.2.0
 Same laptop, on mains, 2027-01-01. 1080p at 30 pictures per second, one export at a time, standard quality. Every export ran in a new process. The time includes the start of the program. 0.1.9.4 was measured on the same day, in turns with 0.2.0.
 

@@ -1,9 +1,9 @@
-# Source code of HoshiFrame Studio 0.2.0 and its libraries
+# Source code of HoshiFrame Studio 0.2.1 and its libraries
 
 The Windows packages hold programs under the GPL and LGPL. Their source is offered at the same place as the packages, without charge:
 
-- **HoshiFrame Studio**: [the repository](https://github.com/hoshifei/HoshiFrame-Studio) at the tag `v0.2.0`, also as *Source code* on the release page.
-- **Libraries**: `HoshiFrame-Studio-0.2.0-Corresponding-Source.zip` on the release page. It holds the unchanged archives of this table.
+- **HoshiFrame Studio**: [the repository](https://github.com/hoshifei/HoshiFrame-Studio) at the tag `v0.2.1`, also as *Source code* on the release page.
+- **Libraries**: `HoshiFrame-Studio-0.2.1-Corresponding-Source.zip` on the release page. It holds the unchanged archives of this table.
 
 FFmpeg 9.1 was built for HoshiFrame Studio with `packaging/ffmpeg/build.sh`, which is also in the archive as `sources/ffmpeg-build`, together with `windows-codecs.patch` and `mfdec.c`. These are all changes. FFmpeg is under the **LGPL-2.1-or-later** in this configuration. SVT-AV1, dav1d, libvpx, libopus and zlib are part of `avcodec-63.dll`. The build was made in [MSYS2](https://www.msys2.org) with its packages of these libraries, whose recipes are at [MINGW-packages](https://github.com/msys2/MINGW-packages). `BUILD.txt` beside the libraries names the configuration and every version.
 

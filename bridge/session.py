@@ -6,7 +6,8 @@ from engine.project import atomic
 def identity(path):
     return hashlib.sha256(os.path.normcase(str(Path(path).resolve())).encode()).hexdigest()[:24]
 
-# Address of the application itself, used when the user allows agents in all projects.
+# Address of the application itself. One registration with it works for every project, also after restarts and for copies.
+# It gives no permission: the user allows agents per project, or for all.
 STUDIO=hashlib.sha256(b'HoshiFrame Studio').hexdigest()[:24]
 
 def rendezvous(project):
@@ -63,14 +64,21 @@ def revoke(project,key):
         if discover(project)==key:rendezvous(project).unlink()
     except FileNotFoundError:pass
 
-def arguments(project,exe=None):
+def taken(project,key):
+    """Whether an address leads to this key or to another running application."""
+    try:now=discover(project)
+    except FileNotFoundError:return False
+    except Exception:return False
+    return now==key or 'HoshiFrame-'+now[:16] in set(os.listdir(r'\\.\pipe'))
+def arguments(project,exe=None,only=False):
     # A client talks to the server over stdin and stdout, so it gets the console program, also when the editor runs without one.
     if not exe:exe=Path(sys.executable);exe=str(exe.with_name('python.exe') if exe.name.lower()=='pythonw.exe' and exe.with_name('python.exe').is_file() else exe)
-    return [exe,str(Path(__file__).resolve().parents[1]/'agent.py'),'--project',project]
+    return [exe,str(Path(__file__).resolve().parents[1]/'agent.py'),'--project',project,*(['--only'] if only else [])]
 
 CLIENTS=['Codex','Claude Code','Claude Desktop','VS Code','Cursor','Antigravity','Generic stdio']
-def config(client,project,exe=None):
-    cmd,*args=arguments(project,exe)
+def config(client,project=STUDIO,exe=None,only=False):
+    """One registration for the application. With only, it is bound to one project and refuses every other one."""
+    cmd,*args=arguments(project,exe,only)
     spec=dict(command=cmd,args=args)
     if client=='VS Code':spec['type']='stdio'
     root='servers' if client=='VS Code' else 'mcpServers'

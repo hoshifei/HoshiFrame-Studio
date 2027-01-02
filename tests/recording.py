@@ -177,7 +177,7 @@ def sync(root,shots=None):
 def export(root):
     """The export holds the narration at its place, louder than the lowered movie."""
     from engine import encoders,exporting
-    root,q,c=sync(root);q=edit(q,[dict(action='ducking',rule=dict(sources=['A2'],reduction=30))]);out=root/'out.mp4';assert encoders.deliver(q,out,threading.Event(),lambda *_:None,'h264_mf',report=exporting.Progress())
+    root,q,c=sync(root);q=edit(q,[dict(action='ducking',rule=dict(sources=['A2'],reduction=30))]);out=root/'out.mp4';from tests.clips import worker;assert worker(encoders.deliver)(q,out,threading.Event(),lambda *_:None,'h264_mf',report=exporting.Progress())
     x=pcm(out)[:,0];f=lambda s:round(s*R);at=c['at']/30;stop=at+c['length']/30;voice=pcm(q['media'][c['media']]['path'])[:,0];tone=lambda v:abs(np.exp(-1j*np.arange(len(v))*.05)@v)/len(v)*2
     inside=tone(x[f(at+.1):f(at+.4)]);before=tone(x[f(at-1):f(at-.7)]);
     assert inside>.2 and before<.02,(inside,before);start=next(k for k in range(-150,150) if tone(x[f(at+k/1000):f(at+k/1000)+480])>.14)/1000+.005;print(f'exported tone {inside:.2f} inside, {before:.3f} before, starts {start*1000:.0f} ms from its frame');assert abs(start)<.04

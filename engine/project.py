@@ -132,7 +132,7 @@ def validate(p,all_sequences=True):
     if all_sequences:sequences.validate_all(p,validate);LAST.project=p
     return p
 
-MEDIA=set('.mp4 .mov .mkv .avi .webm .m4v .mp3 .m4a .flac .ogg .wav .aac .png .jpg .jpeg .bmp .webp'.split())
+MEDIA=set('.mp4 .mov .mkv .avi .webm .m4v .ts .mts .m2ts .mpg .mpeg .flv .3gp .mxf .gif .mp3 .m4a .flac .ogg .opus .wav .aac .aif .aiff .png .jpg .jpeg .bmp .webp'.split())
 def read(path):
     return validate(json.loads(Path(path).read_bytes()))
 

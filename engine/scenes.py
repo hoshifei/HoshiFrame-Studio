@@ -3,6 +3,7 @@ Slow dissolves and fades are not found, and a short flash does not count as a cu
 import math
 import numpy as np
 from .timing import rate,source
+from . import streams as S
 
 WIDE,HIGH=48,27
 def target_of(p,target):
@@ -20,7 +21,7 @@ def measure(p,target,cancel=None,progress=lambda n:None):
     m,a,b,_=target_of(p,target);fps=rate(p);small=[];times=[]
     if (b-a)/fps>7200:raise ValueError('Find scenes in up to two hours at a time.')
     with heavy('Scenes',cancel),av.open(m['path']) as f:
-        s=f.streams.video[0];s.thread_type='AUTO';zero=float((s.start_time or 0)*s.time_base);f.seek(max(0,int((a/fps-1+zero)*1e6)),backward=True) if a else None
+        s=S.video(f);s.thread_type='AUTO';zero=float((s.start_time or 0)*s.time_base);f.seek(max(0,int((a/fps-1+zero)*1e6)),backward=True) if a else None
         for n,frame in enumerate(f.decode(s)):
             t=frame.time-zero
             if t<a/fps-1.5/fps:continue

@@ -10,6 +10,7 @@ from pathlib import Path
 import av
 import numpy as np
 from .resources import limits
+from . import streams as S
 
 RATE=48000;STEP=240;HZ=RATE//STEP
 KEEP=300_000_000 # Bytes on the drive. The files that were used longest ago go first.
@@ -18,7 +19,7 @@ LOADED=OrderedDict();LOCK=threading.Lock();BUSY={}
 def folder():
     own=os.environ.get('HOSHI_WAVES');return Path(own) if own else Path(os.environ.get('LOCALAPPDATA') or Path.home())/'HoshiFrame'/'Waves'
 def key_of(path):
-    s=os.stat(path);return hashlib.sha256(f'1|{path}|{s.st_size}|{s.st_mtime_ns}'.encode()).hexdigest()[:32]
+    s=os.stat(path);return hashlib.sha256(f'2|{path}|{s.st_size}|{s.st_mtime_ns}'.encode()).hexdigest()[:32]
 
 class Peaks:
     def __init__(self,channels,size=4096):
@@ -48,13 +49,12 @@ class Peaks:
 
 def measure(path,peaks=None,cancel=None,tick=None):
     """Read all sound of a file. tick gets the unfinished numbers about twice a second."""
-    with av.open(str(path),options={'protocol_whitelist':'file'}) as src:
-        if not src.streams.audio:raise ValueError('This file has no sound.')
-        stream=src.streams.audio[0]
+    with S.opened(path) as src:
+        stream=S.sound(src);origin=S.zero(src,stream)
         for s in src.streams:
             if s is not stream:s.discard=av.stream.Discard.all
         channels=1 if stream.codec_context.channels==1 else 2;out=Peaks(channels,max(4096,int(float(stream.duration*stream.time_base)*HZ)+400) if stream.duration else 4096)
-        conv=av.AudioResampler(format='fltp',layout='mono' if channels==1 else 'stereo',rate=RATE);origin=float((stream.start_time or 0)*stream.time_base);rest=[];size=0;at=None;shown=time.monotonic()
+        conv=av.AudioResampler(format='fltp',layout='mono' if channels==1 else 'stereo',rate=RATE);rest=[];size=0;at=None;shown=time.monotonic()
         def take(x):
             nonlocal rest,size
             rest.append(x);size+=len(x)
@@ -63,7 +63,11 @@ def measure(path,peaks=None,cancel=None,tick=None):
         def put(frame):
             nonlocal at
             x=frame.to_ndarray().T;pos=round((float(frame.time)-origin)*RATE) if frame.time is not None else at or 0
-            if at is None:at=0
+            if at is None:
+                # The sound may begin before or after the first picture.
+                at=0
+                if pos<0:x=x[-pos:];pos=0
+                elif pos:take(np.zeros((min(pos,RATE*600),channels),'f'));at=pos
             # Small steps are rounding of the time stamps. Larger ones are holes or repeated parts in the file.
             if pos>at+480:
                 for _ in range((pos-at)//RATE):take(np.zeros((RATE,channels),'f'))

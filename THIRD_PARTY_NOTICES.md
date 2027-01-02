@@ -19,7 +19,7 @@ HoshiFrame Studio is GPL-3.0-only. `agent.py` alone is also offered under Apache
 | Starter programs from distlib | PSF-2.0 | |
 
 ## Source code
-The release page offers `HoshiFrame-Studio-0.2.0-Corresponding-Source.zip`, free and beside the programs. It holds the unchanged source archives of the GPL and LGPL libraries. [packaging/SOURCE.md](packaging/SOURCE.md) lists each file with SHA-256 and origin.
+The release page offers `HoshiFrame-Studio-0.2.1-Corresponding-Source.zip`, free and beside the programs. It holds the unchanged source archives of the GPL and LGPL libraries. [packaging/SOURCE.md](packaging/SOURCE.md) lists each file with SHA-256 and origin.
 
 ## Pictures, sounds and fonts
 Icons, templates, shaders, sample projects, library assets and the films in `media` were made for this project and share its license. Fonts of Windows are used on your computer and never included. No voice, speech or language model is included. Optional ones: [SPEECH_DEPENDENCIES.md](SPEECH_DEPENDENCIES.md).

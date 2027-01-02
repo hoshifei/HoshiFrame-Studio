@@ -6,6 +6,7 @@ from pathlib import Path
 import av
 import numpy as np
 from .timing import cadence,rate
+from . import streams as S
 
 class Impossible(ValueError):pass
 def plan(p,first=0,stop=None,size=None,fps=None):
@@ -26,7 +27,7 @@ def plan(p,first=0,stop=None,size=None,fps=None):
     a=c['start']+first-c['at'];n=stop-first
     with av.open(m['path']) as f:
         from .formats import codec_of
-        s=f.streams.video[0];k=s.codec_context
+        s=S.video(f);k=s.codec_context
         if codec_of(s)!='h264' or k.pix_fmt not in ('yuv420p','nv12'):raise no('only 8-bit H.264 files can be copied.')
         if (k.width,k.height)!=(p['w'],p['h']):raise no('the file has another size than the project.')
         own=Fraction(cadence(p));zero=s.start_time or 0;index=lambda pts:(pts-zero)*s.time_base*own;got=[];keys=[]
@@ -51,7 +52,7 @@ def write(p,dest,cancel,progress,first=0,stop=None,audio_rate=192000,size=None,f
     with tempfile.NamedTemporaryFile(dir=dest.parent,suffix='.mp4',delete=False) as tmp:pass
     try:
         with av.open(q['path']) as src,av.open(tmp.name,'w',options={'movflags':'+faststart'}) as out:
-            s=src.streams.video[0];v=out.add_stream_from_template(s);a=sound_stream(out,'aac_mf',RATE,audio_rate);own=Fraction(cadence(p));zero=s.start_time or 0
+            s=S.video(src);v=out.add_stream_from_template(s);a=sound_stream(out,'aac_mf',RATE,audio_rate);own=Fraction(cadence(p));zero=s.start_time or 0
             base=zero+round(Fraction(q['start'])/own/s.time_base);src.seek(int(base),stream=s,backward=True);origin=samples(p,first);heard=done=0;begun=False
             for packet in src.demux(s):
                 if cancel.is_set():return False

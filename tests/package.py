@@ -24,7 +24,7 @@ def commands(home,root,env):
             async with ClientSession(r,w) as c:
                 await c.initialize();names=[t.name for t in (await c.list_tools()).tools];a=await c.call_tool('get_application_status',{});return names,' '.join(x.text for x in a.content if hasattr(x,'text'))
     import asyncio
-    names,answer=asyncio.run(asyncio.wait_for(talk(),60));assert len(names)==54 and 'HoshiFrame' in answer,(len(names),answer)
+    names,answer=asyncio.run(asyncio.wait_for(talk(),60));assert len(names)==56 and 'HoshiFrame' in answer,(len(names),answer)
     assert not [n for n in names if 'record' in n or 'micro' in n],names
     print('commands and MCP server work')
 def main(root,ready=None):

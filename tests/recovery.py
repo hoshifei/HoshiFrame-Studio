@@ -32,7 +32,7 @@ else:
         e.save();assert not Path(str(path)+'.recovery').exists()
         assert 'layers' not in read(str(path)+'.bak')
         assert read(path)['layers'][0]['text']=='Recover this layer'
-        e.dirty=False;e.close();app.processEvents()
-        for pool in (e.timeline.strips.pool,e.play.pool,e.sp.pool,e.jobs):pool.shutdown()
+        pools=(e.timeline.strips.pool,e.play.pool,e.sp.pool,e.jobs);e.dirty=False;e.close();app.processEvents()
+        for pool in pools:pool.shutdown()
         thumbnail(path).unlink(missing_ok=True)
         print('PASS timer snapshot, isolated abrupt exit, recovery prompt and backup preservation')

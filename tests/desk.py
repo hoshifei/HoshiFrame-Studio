@@ -1,5 +1,5 @@
 """Whole workflow through the real MCP protocol: agent.py as a separate process, stdio, named pipe, running application."""
-from tests.clips import aac,h264
+from tests.clips import aac,h264,worker
 import os,sys,json,asyncio,tempfile,time,threading,wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,6 +20,7 @@ def song(path,seconds=12):
         n=int(i*.5*sr);k=np.arange(6000)/sr;x[n:n+6000]+=(.6 if i%4==0 else .25)*np.sin(2*np.pi*(60 if i%4==0 else 180)*k)*np.exp(-k*40)
     x[-sr:]=0
     with wave.open(str(path),'wb') as w:w.setparams((1,2,sr,0,'NONE',''));w.writeframes((x.clip(-1,1)*32767).astype('<i2').tobytes())
+@worker
 def film(path,seconds=3):
     from fractions import Fraction
     import av
@@ -79,7 +80,7 @@ def main(root):
     os.environ['HOSHI_TEST']='1';work=root/'Projects';work.mkdir();media=root/'media';media.mkdir();far=root/'far';far.mkdir();song(media/'Song.wav');film(media/'Clip.mp4');film(far/'Far.mp4',1);(media/'broken.mp4').write_bytes(b'x'*500)
     studio.SET=QSettings(str(root/'prefs.ini'),QSettings.IniFormat);studio.SET.setValue('projects',str(work))
     import projects;assert Path(projects.location(studio.SET))==work,projects.location(studio.SET)
-    h=Home();first=work/'First.hoshiproject';save(first,new());h.open(first);live=h.live;answer=Answer()
+    h=Home();first=work/'First.hoshiproject';save(first,new());save(work/'Private.hoshiproject',new());h.open(first);live=h.live;answer=Answer()
     from PySide6.QtCore import QTimer
     t=QTimer();t.timeout.connect(lambda:answer.look(live));t.start(30)
     live.enable('Read');live.review=False;agent=Agent(live.project)
@@ -185,8 +186,9 @@ def main(root):
         print('PASS export, estimate, cancellation, recording and replay',flush=True)
     drive(output)
     def travel():
-        answer.asked.clear();answer.yes=False;agent.refuse('Not approved','open_project',project='First');assert answer.asked==['Open a project'];answer.yes=True
-        s=agent.call('open_project',project='First');assert s['name']=='First';answer.asked.clear();s=agent.call('open_project',project='Reel');assert s['name']=='Reel' and s['clips']>=3 and not answer.asked,(s,answer.asked)
+        # A project that the user never allowed needs a question. One that is allowed already does not.
+        answer.asked.clear();answer.yes=False;agent.refuse('Not approved','open_project',project='Private');assert answer.asked==['Open a project'];answer.yes=True
+        answer.asked.clear();s=agent.call('open_project',project='First');assert s['name']=='First' and not answer.asked,answer.asked;answer.asked.clear();s=agent.call('open_project',project='Reel');assert s['name']=='Reel' and s['clips']>=3 and not answer.asked,(s,answer.asked)
         s=agent.call('save_project',save_as='Reel two');assert s['name']=='Reel two';agent.refuse('exists','save_project',save_as='Reel two')
         assert agent.call('project_settings',name='Reel three')['name']=='Reel three';agent.call('project_context');print('PASS open, reopen, save as and rename on one connection',flush=True)
     drive(travel)

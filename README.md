@@ -6,7 +6,7 @@
 
 An open-source, local-first video editor for Windows with a timeline, native 2D, 3D and shader coding, voice-over recording, and optional AI editing through MCP.
 
-**v0.2.0 · Early public alpha** · [Download](../../releases) · [Quick start](docs/QUICK_START.md) · [Changes](CHANGELOG.md) · [Report a problem](../../issues)
+**v0.2.1 · Early public alpha** · [Download](../../releases) · [Quick start](docs/QUICK_START.md) · [Changes](CHANGELOG.md) · [Report a problem](../../issues)
 
 ![The Professional workspace with the Noctelle project](media/app-professional.webp)
 
@@ -25,7 +25,7 @@ Editing, motion graphics, shaders and 3D usually live in different programs. Hos
 - **Reuse.** 98 original [assets](docs/ASSET_LIBRARY.md), and your own.
 - **Keep.** Recovery copies, checkpoints, portable projects. Exports run in a process of their own.
 - **Export.** MP4 (H.264) for everything, AV1, WebM (VP9), lossless FFV1, WAV and FLAC, on the graphics card where possible. [All formats](docs/MEDIA.md)
-- **Work with agents.** 54 [MCP tools](MCP_SETUP.md) for Codex, Claude and other clients, with access levels, visible work, pause and undo.
+- **Work with agents.** 56 [MCP tools](MCP_SETUP.md) for Codex, Claude and other clients, with access levels, visible work, pause and undo.
 
 | Creative Coding | Essential |
 |---|---|
@@ -46,8 +46,8 @@ Everything in these films, also the sound, was generated inside HoshiFrame Studi
 ## Install
 **Windows x64.** Download from [Releases](../../releases):
 
-- **Installer** `HoshiFrame-Studio-0.2.0-Windows-x64-Setup.exe`: no administrator rights, Start menu, opens `.hoshiproject` files, proper uninstaller.
-- **Portable** `HoshiFrame-Studio-0.2.0-Windows-x64-Portable.zip`: unpack and start `HoshiFrame Studio.exe`.
+- **Installer** `HoshiFrame-Studio-0.2.1-Windows-x64-Setup.exe`: no administrator rights, Start menu, opens `.hoshiproject` files, proper uninstaller.
+- **Portable** `HoshiFrame-Studio-0.2.1-Windows-x64-Portable.zip`: unpack and start `HoshiFrame Studio.exe`.
 
 Neither needs Python, Git, an account or, after the download, the internet. The files are **not signed**, so Windows SmartScreen may warn. Compare the SHA-256 with `SHA256SUMS.txt` first. [All details](INSTALLATION.md)
 
@@ -65,7 +65,7 @@ hoshiframe mcp setup --client codex     # or: claude
 hoshiframe mcp status
 ```
 
-Access stays off until a **person** turns it on in the editor. No tool can start a microphone. See [MCP setup](MCP_SETUP.md).
+One registration is enough for all projects, copies and restarts. Access stays off until a **person** turns it on in the editor, and access to one project is enough to edit it. No tool can start a microphone. See [MCP setup](MCP_SETUP.md) and [editing with an agent](docs/AGENT_EDITING.md).
 
 ## Developers
 ```powershell
@@ -79,7 +79,7 @@ Windows x64 and Python 3.14. [Build and tests](docs/BUILD.md) · [Architecture](
 ## Known limits
 - No person has finished a long project with this version. Real microphones, Bluetooth and unplugging one were not verified by the automatic tests.
 - Heavy 3D scenes drop pictures during playback on a laptop. Exports are not affected.
-- Apple ProRes, DNxHD, E-AC-3 and DTS files cannot be imported. HEVC needs an extension of Windows. No HDR, multicam, VST or third-party code plugins.
+- Apple ProRes, DNxHD, E-AC-3 and DTS files cannot be imported, nor H.264 in 10 bit or 4:4:4. HEVC needs an extension of Windows. No HDR, multicam, VST or third-party code plugins.
 - Local voices and speech recognition need a separate, manual [setup](INSTALLATION.md#optional-speech).
 - The full list is in [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 

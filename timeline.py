@@ -46,8 +46,13 @@ def landing(p,media,track,at,length=None,part=None):
     if part=='audio' and track not in ids:track='A1'
     if part=='audio' and track[0]=='V':track='A'+track[1:] if 'A'+track[1:] in ids else 'A1'
     if part!='video' and m['kind']=='video' and m['audio'] and track in ids and track[0]=='A':
-        # A video dropped on a sound track gives only its sound.
-        return None if track in p.get('locked',[]) else (track,None,room(p,[(track,0,n)],at))
+        locked=p.get('locked',[])
+        if part=='audio':return None if track in locked else (track,None,room(p,[(track,0,n)],at))
+        # The place chooses the sound track. The picture always comes along, on the matching track or the first free one.
+        above=[t for t in ids if t[0]=='V' and t not in locked];same='V'+track[1:]
+        if track in locked or not above:return None
+        order=[same]*(same in above)+sorted((t for t in above if t!=same),key=lambda t:int(t[1:]));free=[t for t in order if room(p,[(t,0,n),(track,0,n)],at)==at];up=(free or order)[0]
+        return up,track,room(p,[(up,0,n),(track,0,n)],at)
     kind='A' if m['kind']=='audio' else 'V'
     if track not in ids or track[0]!=kind:track=kind+track[1:] if kind+track[1:] in ids else kind+'1'
     items=[(track,0,n)];sound=None
@@ -838,24 +843,27 @@ class Timeline(VolumeLine,QWidget):
         x,y=e.position().toTuple();a=self.app;m=e.mimeData()
         self.incoming=[]
         if m.hasFormat(RANGE_MIME) and x>=HEAD:
-            v=json.loads(bytes(m.data(RANGE_MIME)));spot=landing(a.p,v['media'],self.track_at(y),self.snapped(self.frame(x),set()),v['length'],v.get('part')) if v['media'] in a.p['media'] else None
+            v=json.loads(bytes(m.data(RANGE_MIME)));spot=landing(a.p,v['media'],self.track_at(y),self.snapped(self.frame(x),set()),v['length'],v.get('part') or self.wanted(e)) if v['media'] in a.p['media'] else None
             if spot:self.incoming=[(t,spot[2],v['length']) for t in spot[:2] if t]
         if m.hasFormat(MEDIA_MIME) and x>=HEAD:
             draft=a.p
             for key in json.loads(bytes(m.data(MEDIA_MIME))):
                 if key not in a.p['media']:continue
                 at=self.incoming[-1][1]+self.incoming[-1][2] if self.incoming else self.snapped(self.frame(x),set())
-                spot=landing(draft,key,self.track_at(y),at)
+                spot=landing(draft,key,self.track_at(y),at,part=self.wanted(e) if draft['media'][key]['audio'] else None)
                 if not spot:continue
                 n=a.p['media'][key]['frames']
                 self.incoming+=[(t,spot[2],n) for t in spot[:2] if t]
         QWidget.update(self);e.acceptProposedAction()
+    def wanted(self,e):
+        """Alt while dropping means: only the sound."""
+        return 'audio' if e.modifiers()&Qt.AltModifier else None
     def dragLeaveEvent(self,e):self.incoming=[];QWidget.update(self)
     def dropEvent(self,e):
         a=self.app;m=e.mimeData();x,y=e.position().toTuple();self.incoming=[]
         if m.hasFormat(MEDIA_MIME):
-            a.place([k for k in json.loads(bytes(m.data(MEDIA_MIME)))],self.track_at(y),self.snapped(self.frame(x),set()));e.acceptProposedAction()
-        elif m.hasFormat(RANGE_MIME):a.place_range(json.loads(bytes(m.data(RANGE_MIME))),self.track_at(y),self.snapped(self.frame(x),set()));e.acceptProposedAction()
+            a.place([k for k in json.loads(bytes(m.data(MEDIA_MIME)))],self.track_at(y),self.snapped(self.frame(x),set()),part=self.wanted(e));e.acceptProposedAction()
+        elif m.hasFormat(RANGE_MIME):v=json.loads(bytes(m.data(RANGE_MIME)));a.place_range(v|dict(part=v.get('part') or self.wanted(e)),self.track_at(y),self.snapped(self.frame(x),set()));e.acceptProposedAction()
         elif m.hasUrls():
             a.import_files([u.toLocalFile() for u in m.urls() if u.isLocalFile()],(self.track_at(y),self.snapped(self.frame(x),set())));e.acceptProposedAction()
         elif m.hasFormat(EFFECT_MIME):
