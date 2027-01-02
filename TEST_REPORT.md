@@ -22,19 +22,24 @@
 ## Recordings
 `tests.media_files`, with the FFmpeg of the packages: 15 kinds of recordings import with picture and sound at the right rate, and sound, waveform and picture start at the same place. Eight kinds of files that cannot be read are refused with codec and reason. Conversion was tested with an FFmpeg 9.0.2 of another program on this computer: H.264 High 10 and ProRes to FFV1, H.264 4:4:4 and HEVC to H.264. The originals stayed the same.
 
-`tests.longform`: an agent edits a 16-minute 1080p60 recording with two sound tracks.
+`tests.longform`, by the package: a program edits, through the agent connection, a 16-minute 1080p60 recording with two sound tracks.
 
 | Step | Result |
 |---|---|
-| Import | 2.8 s, second sound track 9.6 s |
+| Import | 2.6 s, second sound track 13.4 s |
 | Timeline | 192 clips, 48 captions and layers, pictures, music that gets quieter |
-| Answer of `project_context` | 17 ms (middle value) |
-| Answer of `batch_operations` | 45 ms (middle value), 517 ms at most |
-| Save and open again | 1.1 s |
-| Memory | 529 to 770 MB |
+| Answer of `project_context` | 14 ms (middle value) |
+| Answer of `batch_operations` | 52 ms (middle value), 645 ms at most |
+| Open again | 1.5 s |
+| Export of 300 pictures, drawn on the processor | 33.7 s |
+| Memory | 520 MB at the start, about 1.1 GB at the end |
+| The same 25 searches, previews and edits, 12 times | 921 to 982 MB, 20 MB of it in the second half |
 
 ## Setup
 `tests.upgrade` installs the published 0.2.0 under a test name, connects two agent programs and updates it: every program file is new, notes and projects stay. When another program uses the files, Setup stops before it changes anything. Removing works with connected agents too.
+
+## Package
+With the program, Python and FFmpeg **unpacked from the ZIP**, 20 of 20 passed: codecs (build, write), media_files (recordings, agent), importing (drop, refuse), connection (sessions, once, jobs), desk, tidy, sound, workflow, rendering on the graphics card, recovery, isolation, volume line, recording sync, interface edit and longform. `tests.package` passed too.
 
 ## Whole suite
 `python -m tools.suite` from source, three tests at a time: **101 of 104 passed**. The other three:

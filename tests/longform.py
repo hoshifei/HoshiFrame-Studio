@@ -12,6 +12,7 @@ from PIL import Image,ImageDraw
 from tests.desk import studio,app,drive,QSettings,Home,Agent,new,save,song
 from bridge.session import STUDIO
 MINUTES=float(os.environ.get('HOSHI_MINUTES','16'));SOURCE=Path(os.environ['HOSHI_RECORDINGS'])/'shadowplay-long.mp4'
+ROUNDS=int(os.environ.get('HOSHI_ROUNDS',1))
 class Memory(ctypes.Structure):_fields_=[('cb',wintypes.DWORD),('f',wintypes.DWORD)]+[(n,ctypes.c_size_t) for n in 'a b c d e f2 g h private'.split()]
 def mb():
     m=Memory();m.cb=ctypes.sizeof(m);ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(-1),ctypes.byref(m),m.cb);return round(m.private/2**20)
@@ -32,7 +33,7 @@ def main():
     studio.SET=QSettings(str(root/'p.ini'),QSettings.IniFormat);studio.SET.setValue('projects',str(root));path=root/'Long.hoshiproject';save(path,new(1920,1080,60));h=Home();h.open(path);live=h.live;live.grant('Full Editing Access');a=Agent(STUDIO);e=live.editor;lat={};out={}
     def call(tool,**k):
         t=time.monotonic();r=a.call(tool,**k);lat.setdefault(tool,[]).append(time.monotonic()-t);return r
-    memory=[mb()]
+    memory=[mb()];steady=[]
     def work():
         t=time.monotonic();r=call('import_media',paths=[str(f) for f in sorted(media.iterdir())]);out['import_s']=round(time.monotonic()-t,2);ids={Path(m['name']).stem:m['id'] for m in r['imported']};assert len(ids)==4 and not r['failed'],r
         g=next(m for m in r['imported'] if m['name']=='Gameplay.mp4');assert g['kind']=='video' and g['sounds']==2 and abs(g['seconds']-MINUTES*60)<2,g
@@ -57,15 +58,19 @@ def main():
                 if i:ops.append(dict(action='transition',id=v['id'],config=dict(name='Cross Dissolve',frames=10)))
             call('batch_operations',operations=ops)
         call('batch_operations',operations=[dict(action='track',mode='add',track='A4'),dict(action='ducking',rule=dict(sources=['A1'],targets=['A4'],reduction=12,enabled=True)),dict(action='mix',track='A1',volume=90)]);memory.append(mb())
-        for i in range(25):
-            f=(i*7919)%total//2;call('preview_range',start=f,stop=f+60,count=2) if i%5==0 else call('playback',action='seek',frame=f);call('project_context');v=video[i%len(video)]['id'];call('batch_operations',operations=[dict(action='set',id=v,key='contrast',value=100+i%9)])
+        for turn in range(ROUNDS):
+            for i in range(25):
+                f=((i+turn*25)*7919)%total//2;call('preview_range',start=f,stop=f+60,count=2) if i%5==0 else call('playback',action='seek',frame=f);call('project_context');v=video[i%len(video)]['id'];call('batch_operations',operations=[dict(action='set',id=v,key='contrast',value=100+i%9)])
+            steady.append(mb())
+        # The same work again and again must not need more and more memory.
+        if ROUNDS>=6:assert steady[-1]-steady[ROUNDS//2-1]<90,steady
         memory.append(mb());out['captions']=len(e.p['captions']);out['clips']=len(e.p['clips']);out['layers']=len(e.p['layers']);r=call('check_project');out['problems']=len(r.get('problems',r.get('issues',[])))
         before=json.dumps(e.p,sort_keys=True);call('save_project');c=call('duplicate_project',name='Long copy');call('batch_operations',operations=[dict(action='set',id=video[0]['id'],key='contrast',value=130)]);call('save_project');call('select_project',project=c['original']['project']);assert json.dumps(live.editor.p,sort_keys=True)==before,'reopened project differs';out['reopen_s']=round(lat['select_project'][0],2);memory.append(mb())
         at=video[1]['at']-60;j=call('export_project',name='Part',start=at,stop=at+300,wait=25)
         while j['state'] in ('queued','running'):j=call('background_jobs',action='status',job=j['job'],wait=25)
         assert j['state']=='finished',j;out['export_s']=j.get('seconds') or j.get('elapsed');memory.append(mb())
-    drive(work,600);f=next(root.rglob('Part.mp4'))
+    drive(work,900);f=next(root.rglob('Part.mp4'))
     with av.open(str(f)) as v:s=v.streams.video[0];assert (s.width,s.height)==(1920,1080) and v.streams.audio;print('export',f.stat().st_size,'bytes',s.frames,'frames')
-    print(json.dumps(out));print('memory MB',memory);print({k:dict(n=len(v),median_ms=round(sorted(v)[len(v)//2]*1000),worst_ms=round(max(v)*1000)) for k,v in lat.items()})
+    print(json.dumps(out));print('memory MB',memory,'same work repeated',steady);print({k:dict(n=len(v),median_ms=round(sorted(v)[len(v)//2]*1000),worst_ms=round(max(v)*1000)) for k,v in lat.items()})
     a.close();live.editor.dirty=False;live.editor.close();live.enable('Off');h.close();app.processEvents();print('PASS a',MINUTES,'minute gameplay edit through MCP')
 if __name__=='__main__':main()
